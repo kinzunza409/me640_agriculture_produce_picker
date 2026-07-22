@@ -25,6 +25,11 @@ def generate_launch_description():
             os.path.join(realsense_launch_dir, 'rs_launch.py')
         ),
         launch_arguments={
+            'enable_depth': 'false',
+            'enable_color': 'false',
+            'enable_infra': 'false',
+            'enable_infra1': 'false',
+            'enable_infra2': 'false',
             'enable_gyro': 'true',
             'enable_accel': 'true',
             'unite_imu_method': '2',  # 0=none, 1=copy, 2=linear_interpolation (integer param, not the name)
