@@ -38,8 +38,18 @@ install_realsense_udev_rule() {
 
 install_realsense_udev_rule
 
+# --network=host for the BUILD (not just the run below). On husky2 the build
+# sandbox could not resolve any hostname -- every apt-get update and git clone
+# in the Dockerfile died with "Temporary failure resolving" -- while the host
+# itself and plain `docker run` containers resolved fine. The Husky's
+# /etc/resolv.conf lists only the systemd-resolved stub at 127.0.0.53, which
+# Docker will not pass into a sandbox; it substitutes public resolvers, and
+# something about the build namespace (vs. the runtime bridge) cannot reach
+# them here. Building in the host netns sidesteps it: the stub resolver works
+# exactly as it does on the host.
 echo "Building ${IMAGE} from .devcontainer/jazzy-minimal/Dockerfile..."
 docker build \
+  --network=host \
   -f "$REPO_ROOT/.devcontainer/jazzy-minimal/Dockerfile" \
   -t "$IMAGE" \
   "$REPO_ROOT"
