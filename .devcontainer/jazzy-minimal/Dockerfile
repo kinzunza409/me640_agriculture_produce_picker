@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-jazzy-robot-localization \
     ros-jazzy-imu-filter-madgwick \
     ros-jazzy-tf2-ros \
+    ros-jazzy-teleop-twist-keyboard \
     && rm -rf /var/lib/apt/lists/*
 
 # ---------------------------------------------------------------------------
