@@ -9,7 +9,7 @@ ROBOT_CONFIG="${HUSKY_ROBOT_CONFIG:-$REPO_ROOT/config/husky/a200_default.yaml}"
 mkdir -p "$SETUP_PATH"
 cp "$ROBOT_CONFIG" "$SETUP_PATH/robot.yaml"
 
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 if [ -f "$REPO_ROOT/ros_ws/install/setup.bash" ]; then
   source "$REPO_ROOT/ros_ws/install/setup.bash"
 fi
