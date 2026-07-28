@@ -58,6 +58,17 @@ def generate_launch_description():
             os.path.join(realsense_launch_dir, 'rs_launch.py')
         ),
         launch_arguments={
+            # Depth/color/infra disabled: this stack only consumes the IMU
+            # (madgwick + EKF below), and on the USB 2.1 link this camera
+            # enumerates at, running UVC (depth/color/infra) concurrently
+            # with the HID motion module oversubscribes the bus -- it kills
+            # the Motion Module and trips the UVC streamer watchdog. See
+            # debug/IMU_DEBUG_LOG.md.
+            'enable_depth': 'false',
+            'enable_color': 'false',
+            'enable_infra': 'false',
+            'enable_infra1': 'false',
+            'enable_infra2': 'false',
             'enable_gyro': 'true',
             'enable_accel': 'true',
             'unite_imu_method': '2',  # 0=none, 1=copy, 2=linear_interpolation (integer param, not the name)
