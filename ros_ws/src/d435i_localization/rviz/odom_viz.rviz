@@ -1,0 +1,126 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Expanded:
+        - /Global Options1
+        - /odom axis1
+        - /base_link axis1
+        - /target_frame axis1
+      Splitter Ratio: 0.5
+    Tree Height: 700
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Name: root
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Alpha: 0.5
+      Cell Size: 1
+      Color: 160; 160; 164
+      Plane: XY
+      Plane Cell Count: 20
+      Reference Frame: <Fixed Frame>
+      Value: true
+    # Description Topic is relative, so it resolves under the rviz node's
+    # namespace to /<namespace>/robot_description -- where the Clearpath
+    # platform publishes the URDF.
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Enabled: true
+      Alpha: 1
+      Collision Enabled: false
+      Visual Enabled: true
+      Description Source: Topic
+      Description File: ""
+      Description Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: robot_description
+      TF Prefix: ""
+      Update Interval: 0
+      Links:
+        All Links Enabled: true
+        Expand Joint Details: false
+        Expand Link Details: false
+        Expand Tree: false
+        Link Tree Style: Links in Alphabetic Order
+      Value: true
+    # The three requested axes. Longest/thickest is odom so the world origin
+    # stays readable when base_link drives away from it.
+    - Class: rviz_default_plugins/Axes
+      Name: odom axis
+      Enabled: true
+      Length: 1
+      Radius: 0.05
+      Reference Frame: odom
+      Value: true
+    - Class: rviz_default_plugins/Axes
+      Name: base_link axis
+      Enabled: true
+      Length: 0.6
+      Radius: 0.03
+      Reference Frame: base_link
+      Value: true
+    - Class: rviz_default_plugins/Axes
+      Name: target_frame axis
+      Enabled: true
+      Length: 0.6
+      Radius: 0.03
+      Reference Frame: target_frame
+      Value: true
+    # Off by default: the three axes above are the point of this view, and the
+    # full tree adds ~30 labelled frames on top of them. Tick it when you need
+    # to see the camera frames or debug a broken link.
+    - Class: rviz_default_plugins/TF
+      Name: TF (all frames)
+      Enabled: false
+      Frame Timeout: 15
+      Marker Scale: 0.5
+      Show Arrows: false
+      Show Axes: true
+      Show Names: true
+      Update Interval: 0
+      Frames:
+        All Enabled: true
+      Tree:
+        {}
+      Value: false
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: odom
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+      Line color: 128; 128; 0
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Current View
+      Distance: 6
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Pitch: 0.6
+      Yaw: 0.8
+      Near Clip Distance: 0.01
+      Target Frame: <Fixed Frame>
+      Value: Orbit (rviz_default_plugins)
+    Saved: ~
+Window Geometry:
+  Displays:
+    collapsed: false
+  Height: 900
+  Width: 1400
+  Views:
+    collapsed: false

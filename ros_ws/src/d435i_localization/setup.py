@@ -29,6 +29,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'tf_static_relay = d435i_localization.tf_static_relay:main',
         ],
     },
 )

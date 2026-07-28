@@ -18,6 +18,10 @@ case "$NAMESPACE" in
 esac
 FRAME_ID="${2:-$DEFAULT_FRAME_ID}"
 
+# Starting linear speed in m/s. teleop_twist_keyboard's own default is 0.5,
+# which is brisk for a Husky indoors; q/z still adjust it live at runtime.
+SPEED="${TELEOP_SPEED:-0.25}"
+
 source /opt/ros/jazzy/setup.bash
 
 # From Jazzy on, the Clearpath stack expects geometry_msgs/msg/TwistStamped on
@@ -27,4 +31,5 @@ source /opt/ros/jazzy/setup.bash
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args \
   -r "__ns:=${NAMESPACE}" \
   -p stamped:=true \
-  -p frame_id:="${FRAME_ID}"
+  -p frame_id:="${FRAME_ID}" \
+  -p speed:="${SPEED}"

@@ -9,10 +9,22 @@ from launch_ros.actions import Node, PushRosNamespace
 
 
 def generate_launch_description():
+    # This namespace is narrower than it looks: PushRosNamespace at the bottom
+    # moves node names and ordinary topics (camera/camera/imu, imu/data,
+    # odometry/filtered), but NOT tf. tf2's broadcasters publish to the
+    # absolute /tf and /tf_static, so every transform this file produces --
+    # base_link -> camera_link, odom -> target_frame, the realsense optical
+    # frames, and the EKF's odom -> base_link -- lands on the global topics
+    # whatever `namespace` is set to. Confirmed by running a bare
+    # static_transform_publisher under __ns:=/husky3: its frame arrived on
+    # /tf_static, while /husky3/tf_static never saw it (the node name did get
+    # namespaced). Namespacing tf takes an explicit ('/tf', 'tf') remapping on
+    # each node -- read the note above ekf_node before adding one.
     namespace_arg = DeclareLaunchArgument(
         'namespace',
         default_value='',
-        description='Namespace to push the whole IMU chain under, if any',
+        description='Namespace for the IMU chain node names and topics; does '
+                    'not apply to /tf or /tf_static',
     )
 
     # Measured base_link -> camera_link mount offset: 11 in (0.2794 m) behind
@@ -34,13 +46,18 @@ def generate_launch_description():
     # drives. Default is 0.5 m to the robot's right at boot (-Y is right under
     # REP-103), level with base_link. odom's origin is the power-on pose, so
     # this is relative to wherever the stack started, not a fixed spot on Earth.
-    # The Clearpath stack prefixes frame ids with the robot namespace
-    # (a200_0000/odom), so on real hardware this needs overriding or
-    # target_frame ends up on a tree disconnected from the robot.
+    # The plain `odom` default is right on husky3: its Clearpath stack
+    # publishes unprefixed frame ids -- the live tree carries base_link, odom,
+    # front_left_wheel_link and friends, with the robot namespace appearing in
+    # the topic name (/husky3/tf) rather than inside the frame ids. Override
+    # this only on a robot that really does prefix them (a200_0000/odom on some
+    # Clearpath configurations); pointing it at a frame the robot does not
+    # publish strands target_frame on a tree disconnected from the robot.
     target_parent_arg = DeclareLaunchArgument(
         'target_parent_frame',
         default_value='odom',
-        description='Parent frame for target_frame; use a200_0000/odom on the real A200',
+        description='Parent frame for target_frame; odom on husky3, override '
+                    'only where the robot publishes prefixed frame ids',
     )
     target_x_arg = DeclareLaunchArgument('target_x', default_value='0.0')
     target_y_arg = DeclareLaunchArgument('target_y', default_value='-0.5')
@@ -129,6 +146,16 @@ def generate_launch_description():
         get_package_share_directory('d435i_localization'), 'config', 'ekf.yaml'
     )
 
+    # ekf.yaml sets publish_tf: true, so this node broadcasts odom -> base_link
+    # -- and husky3's platform already runs its own EKF broadcasting that same
+    # edge. Nothing collides today only because they land on different topics:
+    # the platform's on /husky3/tf, this one on the global /tf (see the tf note
+    # by namespace_arg). Any consumer therefore sees one consistent tree,
+    # whichever topic it subscribes to. Merging the two -- relaying one onto
+    # the other, or adding ('/tf', 'tf') remappings here -- puts two
+    # disagreeing sources on one edge and the robot pose will jitter between
+    # them. A tool needing frames from both trees should bridge the static
+    # transforms only.
     ekf_node = Node(
         package='robot_localization',
         executable='ekf_node',

@@ -9,9 +9,9 @@ pick once.
 
 | Your machine | Pick this config |
 |---|---|
-| Linux with an NVIDIA GPU | `ROS2 Humble (Linux + NVIDIA, Wayland host)` |
-| Linux with integrated graphics | `ROS2 Humble (Ubuntu, no GPU)` |
-| Windows with integrated graphics | `ROS2 Humble (Windows + WSLg)` |
+| Linux with an NVIDIA GPU | `ROS2 Jazzy (Linux + NVIDIA, Wayland host)` |
+| Linux with integrated graphics | `ROS2 Jazzy (Ubuntu, no GPU)` |
+| Windows with integrated graphics | `ROS2 Jazzy (Windows + WSLg)` |
 
 All hosts need [VS Code](https://code.visualstudio.com/) with the
 **Dev Containers** extension (`ms-vscode-remote.remote-containers`).
@@ -132,7 +132,7 @@ GUI apps reach the Windows desktop through WSLg, which ships with WSL2.
 Inside the container terminal:
 
 ```bash
-printenv ROS_DISTRO          # -> humble
+printenv ROS_DISTRO          # -> jazzy
 glxinfo | grep "OpenGL renderer"   # shows your GPU (or llvmpipe if software)
 glxgears                     # a window with spinning gears should appear
 rviz2                        # the rviz window should open
@@ -148,9 +148,9 @@ If `glxgears` renders but `rviz2` fails to create a window, confirm
 Clearpath robot configs are automatically generated during the Docker build — no manual generation needed.
 
 The following simulation packages are installed:
-- `ignition-fortress`
-- `ros-humble-clearpath-simulator`
-- `ros-humble-teleop-twist-keyboard`
+- `gz-harmonic`
+- `ros-jazzy-clearpath-simulator`
+- `ros-jazzy-teleop-twist-keyboard`
 
 ### Robot Configuration
 Place robot YAML configs in:
@@ -201,21 +201,29 @@ launch files, such as data recording or analysis launch files, should include
 `default_sim.launch.py` instead of duplicating simulation setup.
 
 ### Teleoperation
-From a second terminal:
+From a second terminal. The script defaults to the real robot (`husky3`), so
+pass the sim namespace when driving the Gazebo A200:
 ```bash
-bash /project/scripts/husky_teleop.sh
+bash /project/scripts/husky_teleop.sh a200_0000   # sim
+bash /project/scripts/husky_teleop.sh             # real robot (husky3)
 ```
 Verify output with:
 ```bash
 ros2 topic echo /a200_0000/cmd_vel
 ```
+From Jazzy on, `<namespace>/cmd_vel` is `geometry_msgs/msg/TwistStamped`, so the
+script runs `teleop_twist_keyboard` with `-p stamped:=true` (it publishes plain
+`Twist` by default). An optional second argument overrides the stamped
+`frame_id`. Starting linear speed is 0.25 m/s rather than the package default of
+0.5; override with `TELEOP_SPEED=0.1 bash /project/scripts/husky_teleop.sh`, or
+adjust live with `q`/`z`.
 
 ### Recording PID Performance Data
 Use the PID performance recorder to collect chassis pose, end-effector pose,
 joint effort, and controller tracking data while driving over rough terrain:
 ```bash
 cd /project/ros_ws
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 source install/setup.bash
 ros2 launch husky_gz pid_performance_record.launch.py
 ```
