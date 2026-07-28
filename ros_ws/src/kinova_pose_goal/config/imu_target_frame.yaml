@@ -1,0 +1,28 @@
+imu_target_frame:
+  ros__parameters:
+    imu_topic: /imu/data
+    base_frame: base_link
+    # Separate from Kyle's odom-fixed target_frame. This frame follows Husky
+    # translation/yaw and cancels measured roll/pitch for local stabilization.
+    target_frame: stabilized_target_frame
+    ee_frame: end_effector_link
+    target_topic: /kinova/target_pose
+    diagnostic_topic: /kinova/target_frame_compensation
+    calibration_samples: 60
+    filter_time_constant: 0.20
+    max_tilt_rate: 0.8
+    max_abs_tilt: 0.45
+    max_input_jump: 0.25
+    imu_timeout: 0.25
+    tf_timeout: 0.10
+    target_x: 0.0
+    target_y: 0.0
+    target_z: 0.0
+    enable_heave_compensation: false
+    heave_acceleration_deadband: 0.15
+    heave_velocity_decay_time_constant: 0.50
+    heave_position_decay_time_constant: 1.50
+    max_heave_velocity: 0.10
+    max_abs_heave: 0.02
+    max_heave_output_rate: 0.05
+    use_sim_time: false

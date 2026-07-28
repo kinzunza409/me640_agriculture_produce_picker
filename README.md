@@ -289,6 +289,17 @@ Test the camera + IMU:
 ros2 launch d435i_localization imu_test.launch.py rviz:=true
 ```
 
+## Kinova Gen3 rough-terrain stabilization
+
+The Jazzy hardware branch adds `kinova_pose_goal`, pinned official Kortex
+drivers, and MoveIt Servo to `jazzy-minimal`. It consumes the tested D435i IMU
+source above, publishes a separate `stabilized_target_frame`, captures one
+end-effector PoseStamped, and continuously tracks it while the Husky moves.
+Kyle's odom-fixed `target_frame` remains unchanged.
+
+Use the exact field procedure in
+[`ros_ws/src/kinova_pose_goal/HARDWARE_TEST.md`](ros_ws/src/kinova_pose_goal/HARDWARE_TEST.md).
+
 ## Git Workflow
 
 This guide describes how contributors should collaborate on this repository. The core principle is straightforward: the `main` branch must always build and run, and all work happens on separate branches that are merged back in once they are ready.
@@ -382,7 +393,8 @@ The same applies to other generated content, such as Python `__pycache__/` direc
 
 This container is for lightweight Husky3 hardware smoke tests on the onboard PC.
 It intentionally does not include Gazebo, RViz, Clearpath simulation packages,
-MoveIt, Kinova packages, or GUI dependencies.
+or GUI dependencies. It does include the D435i RSUSB stack and the minimal
+Kinova Kortex/MoveIt Servo runtime needed for hardware target tracking.
 
 The Husky3 onboard ROS graph uses Fast DDS discovery server settings. The
 container must run with host networking, host IPC, the discovery server

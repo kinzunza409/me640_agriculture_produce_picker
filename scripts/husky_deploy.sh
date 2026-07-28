@@ -48,7 +48,8 @@ install_realsense_udev_rule
 # them here. Building in the host netns sidesteps it: the stub resolver works
 # exactly as it does on the host.
 #
-# The Dockerfile has no COPY/ADD, so the build context is never read -- the
+# The Dockerfile has no COPY/ADD from the build context (COPY --from a prior
+# image stage is fine), so the build context is never read -- the
 # repo reaches the container at runtime via the -v bind mount below, not
 # through the image. Feed the Dockerfile on stdin ("-") so docker builds with
 # an empty context instead of the whole repo. Handing it "$REPO_ROOT" made the
@@ -57,8 +58,8 @@ install_realsense_udev_rule
 # permission to read -- on husky3 that was .claude/.cc-writes, a Claude Code
 # scratch dir owned by another user. A .dockerignore would NOT have helped:
 # docker applies exclude patterns only after the stat, so unreadable files
-# still fail the walk. If a COPY is ever added to the Dockerfile, this has to
-# go back to a real context path.
+# still fail the walk. If a build-context COPY is ever added to the Dockerfile,
+# this has to go back to a real context path.
 echo "Building ${IMAGE} from .devcontainer/jazzy-minimal/Dockerfile..."
 docker build \
   --network=host \
