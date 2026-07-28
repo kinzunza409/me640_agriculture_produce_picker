@@ -47,12 +47,23 @@ install_realsense_udev_rule
 # something about the build namespace (vs. the runtime bridge) cannot reach
 # them here. Building in the host netns sidesteps it: the stub resolver works
 # exactly as it does on the host.
+#
+# The Dockerfile has no COPY/ADD, so the build context is never read -- the
+# repo reaches the container at runtime via the -v bind mount below, not
+# through the image. Feed the Dockerfile on stdin ("-") so docker builds with
+# an empty context instead of the whole repo. Handing it "$REPO_ROOT" made the
+# legacy builder walk every file up front, and it aborts with
+# "checking context: can't stat '<path>'" on the first entry it lacks
+# permission to read -- on husky3 that was .claude/.cc-writes, a Claude Code
+# scratch dir owned by another user. A .dockerignore would NOT have helped:
+# docker applies exclude patterns only after the stat, so unreadable files
+# still fail the walk. If a COPY is ever added to the Dockerfile, this has to
+# go back to a real context path.
 echo "Building ${IMAGE} from .devcontainer/jazzy-minimal/Dockerfile..."
 docker build \
   --network=host \
-  -f "$REPO_ROOT/.devcontainer/jazzy-minimal/Dockerfile" \
   -t "$IMAGE" \
-  "$REPO_ROOT"
+  - < "$REPO_ROOT/.devcontainer/jazzy-minimal/Dockerfile"
 
 # Serial link to the Husky's own hardware stays a narrow --device passthrough.
 # Camera nodes come in via the /dev bind mount below (docker --device cannot
