@@ -1,5 +1,8 @@
-### Stage 1: IMU-only EKF config.
-# Fuses the madgwick-filtered D435i IMU only. No wheel odometry yet (Stage 2).
+### Stage 2: D435i IMU + wheel odometry.
+# Attitude (absolute roll/pitch + all three angular rates) from the
+# madgwick-filtered D435i IMU; translation from the platform's wheel odometry.
+# Neither source alone is enough: the IMU cannot observe position at all, and
+# the wheels cannot observe pitch.
 
 ekf_filter_node:
   ros__parameters:
@@ -12,33 +15,28 @@ ekf_filter_node:
     base_link_frame: base_link
     world_frame: odom
 
-    # Publish odom -> base_link_imu, NOT odom -> base_link. husky3's platform
-    # EKF already broadcasts odom -> base_link, and two publishers on one tf
-    # edge make the pose jitter between them (see bringup.launch.py's note by
-    # ekf_node). Giving this filter its own child frame makes the two trees
-    # disjoint, so they can be merged onto a single topic and displayed side by
-    # side -- which is what lets RViz show this filter's pitch at all.
+    # THIS FILTER IS THE POSE AUTHORITY. It publishes odom -> base_link
+    # directly, so RViz's robot model and odom render from this package's
+    # estimate -- with real pitch -- rather than the platform EKF's flattened
+    # one. That is only legitimate as of Stage 2: odom0 below supplies the
+    # translation the IMU alone could never provide, so this filter estimates a
+    # full pose instead of attitude on the spot.
     #
-    # base_link_frame stays base_link on purpose: that one is the frame the
-    # filter transforms INCOMING sensor data into, and imu/data only reaches it
-    # via the static chain camera_imu_optical_frame -> ... -> base_link. Point
-    # base_link_frame at base_link_imu and that lookup fails, silently dropping
-    # every IMU message. base_link_frame_output only renames the OUTPUT.
+    # There was an earlier `base_link_frame_output: base_link_imu` here, which
+    # parked this filter on its own child frame so it could sit beside the
+    # platform's estimate without the two fighting over one tf edge. That is now
+    # deliberately GONE -- a side-by-side comparison is not what is wanted, this
+    # estimate is. The collision it avoided is instead handled in
+    # odom_viz.launch.py, which filters the platform's odom -> base_link out of
+    # what it bridges to RViz. If you ever want the comparison view back, restore
+    # the parameter here AND flip that relay's filter; doing only one of the two
+    # puts two publishers on odom -> base_link and the pose will jitter.
     #
-    # MIND THE PARAMETER NAME: it is `base_link_frame_output`, NOT
-    # `base_link_output_frame` -- robot_localization's C++ member is called
-    # base_link_output_frame_id_, so the obvious guess is wrong and the two
-    # words are transposed in the ROS parameter. Getting it wrong fails
-    # SILENTLY: the node ignores the unknown key, keeps publishing
-    # odom -> base_link, and starts fighting the platform EKF. Verified against
-    # `ros2 param list` on a live jazzy ekf_node (2026-07-29).
-    #
-    # NOTE: with no odom0 and no linear state fused (see imu0_config below),
-    # this filter never estimates translation -- base_link_imu's position stays
-    # at odom's origin forever, and only its ORIENTATION is meaningful. It is a
-    # pitch/roll indicator, not a second robot pose. Stage 2's wheel odometry is
-    # what would make its position real.
-    base_link_frame_output: base_link_imu
+    # (For the record, since it costs an hour to rediscover: the parameter is
+    # spelled `base_link_frame_output`, NOT `base_link_output_frame`. The C++
+    # member is base_link_output_frame_id_, so the obvious guess is wrong, and
+    # getting it wrong fails SILENTLY -- rclcpp ignores unknown keys, the node
+    # starts clean, and it just keeps publishing odom -> base_link.)
 
     imu0: imu/data
     # D435i is a consumer-grade MEMS IMU with no magnetometer and significant
@@ -46,11 +44,16 @@ ekf_filter_node:
     # into imu/data's orientation, giving a drift-free absolute roll/pitch, so
     # those two are now trusted. Yaw has no magnetometer to reference - it's
     # still just gyro-integrated under the hood, so trusting it would be
-    # circular; yaw stays rate-only. Linear acceleration is also disabled for
-    # now: with no odom0 to bound double-integration drift, fusing it made
-    # /odometry/filtered's position run away to hundreds of meters within
-    # seconds even at rest (observed during Stage 1 sanity testing). Revisit
-    # once Stage 2 wheel odometry can correct that drift.
+    # circular; yaw stays rate-only.
+    #
+    # Linear acceleration stays DISABLED, and Stage 2 does not change that.
+    # In Stage 1 it was actively harmful -- with nothing bounding the double
+    # integration it drove /odometry/filtered's position to hundreds of meters
+    # within seconds even at rest. odom0 below would now bound that, but the
+    # right call is still off: wheel odometry measures velocity directly, so
+    # differentiating gravity-contaminated MEMS accelerometer data to get the
+    # same quantity only injects noise. Fuse acceleration only if a future
+    # sensor genuinely needs it, not as a matter of course.
     imu0_config: [false, false, false,   # x,  y,  z    (position)
                   true,  true,  false,   # roll, pitch, yaw (absolute orientation - roll/pitch trusted via madgwick's gravity fusion, yaw still not — no magnetometer)
                   false, false, false,   # vx, vy, vz   (linear velocity)
@@ -61,13 +64,45 @@ ekf_filter_node:
     imu0_queue_size: 10
     imu0_remove_gravitational_acceleration: true
 
-    # --- Stage 2 placeholder: wheel odometry, disabled for now ---
-    # odom0: /odometry/wheel
-    # odom0_config: [false, false, false,
-    #                false, false, false,
-    #                true,  true,  false,
-    #                false, false, true,
-    #                false, false, false]
-    # odom0_differential: false
-    # odom0_relative: false
-    # odom0_queue_size: 10
+    # --- Stage 2: wheel odometry ---
+    #
+    # Relative topic on purpose: bringup.launch.py remaps it to the real
+    # platform topic (default /husky3/platform/odom) via the wheel_odom_topic
+    # launch argument, so the robot-specific name lives with the other husky3
+    # specifics instead of being baked in here.
+    odom0: odom/wheel
+    #
+    # VELOCITIES ONLY -- no pose fields are fused. This matters more than it
+    # looks: it makes this filter completely INDEPENDENT of the platform EKF's
+    # odom origin. The platform's odom starts wherever husky3 last powered on
+    # (the whole subject of the reset_platform_odom saga), but a velocity is
+    # origin-free, so none of that drift can leak in here. This filter's odom
+    # origin is simply wherever it started, every launch, with no reset needed.
+    #
+    # vx, vy: Husky is differential drive, so vy is genuinely ~0 always. Fusing
+    # that measured zero is a free non-holonomic constraint that suppresses
+    # lateral drift -- keep it on, it is not redundant.
+    #
+    # vz: false. The wheels cannot observe it. With two_d_mode false and a real
+    # pitch estimate, driving up a slope correctly produces world-frame z motion
+    # by projecting vx through the IMU's pitch -- that comes for free and would
+    # only be corrupted by feeding a fake vz=0 in.
+    #
+    # YAW RATE: deliberately FALSE, which diverges from the original Stage 2
+    # sketch. Encoder-derived yaw rate on a skid-steer platform is contaminated
+    # by wheel slip every time it turns, and this is a field/agriculture robot
+    # on loose ground where that is the normal case, not the exception. The
+    # D435i gyro already supplies all three angular rates (imu0_config above),
+    # so wheel yaw rate buys redundancy at the cost of slip bias. If yaw ever
+    # looks noisy with the gyro alone, flip index 11 back to true and compare.
+    odom0_config: [false, false, false,   # x,  y,  z    (position - NOT fused, see above)
+                   false, false, false,   # roll, pitch, yaw (absolute orientation - IMU owns this)
+                   true,  true,  false,   # vx, vy, vz   (linear velocity - the whole point of odom0)
+                   false, false, false,   # roll, pitch, yaw velocity (IMU owns this; wheel yaw rate = slip)
+                   false, false, false]   # ax, ay, az
+    # Both false because they only affect POSE fields, and no pose field is
+    # fused above. Left explicit rather than defaulted so it is obvious they
+    # were considered and are not the answer to a drifting-position bug.
+    odom0_differential: false
+    odom0_relative: false
+    odom0_queue_size: 10

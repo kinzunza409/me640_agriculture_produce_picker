@@ -104,6 +104,20 @@ def generate_launch_description():
         description="husky3 platform EKF's set_pose service name",
     )
 
+    # Stage 2's wheel-odometry source for ekf.yaml's odom0. Absolute and
+    # husky3-specific, so it lives here beside the other robot-specific names
+    # rather than being baked into ekf.yaml (which stays robot-agnostic and
+    # refers to it by the relative name odom/wheel).
+    #
+    # Only the TWIST of this message is consumed -- odom0_config fuses vx/vy and
+    # nothing else -- so the platform's odom origin, and whether it has ever
+    # been reset, is irrelevant to this filter.
+    wheel_odom_topic_arg = DeclareLaunchArgument(
+        'wheel_odom_topic',
+        default_value='/husky3/platform/odom',
+        description="Wheel odometry topic fused as ekf.yaml's odom0 (twist only)",
+    )
+
     realsense_launch_dir = os.path.join(
         get_package_share_directory('realsense2_camera'), 'launch'
     )
@@ -212,20 +226,23 @@ def generate_launch_description():
     #
     #  1. Different topics: the platform's lands on /husky3/tf, this one on the
     #     global /tf (see the tf note by namespace_arg).
-    #  2. Different CHILD FRAMES: ekf.yaml sets base_link_frame_output to
-    #     base_link_imu, so this filter claims odom -> base_link_imu and the
-    #     platform keeps odom -> base_link outright.
+    #  2. Consumers pick a side. This filter is the POSE AUTHORITY for
+    #     visualization: odom_viz.launch.py points RViz at the global /tf and
+    #     imports only the platform's model links, explicitly dropping the
+    #     platform's competing odom -> base_link at the boundary.
     #
-    # (2) is what actually makes the trees mergeable -- odom_viz.launch.py
-    # relays this edge onto /husky3/tf so RViz can render both. Do NOT revert
-    # base_link_frame_output while that relay exists: dropping it puts two
-    # disagreeing sources on odom -> base_link and the robot pose will jitter
-    # between them.
+    # So the two never meet on one topic, and the one edge they both claim is
+    # filtered where the trees join rather than here. If you change which filter
+    # owns odom -> base_link, odom_viz.launch.py's platform_links_relay
+    # exclusion has to change with it -- they are two halves of one decision.
     ekf_node = Node(
         package='robot_localization',
         executable='ekf_node',
         name='ekf_filter_node',
         parameters=[ekf_config_path],
+        remappings=[
+            ('odom/wheel', LaunchConfiguration('wheel_odom_topic')),
+        ],
     )
 
     # Standalone one-shot call, not part of imu_chain: it targets husky3's own
@@ -277,6 +294,7 @@ def generate_launch_description():
         target_yaw_arg,
         reset_platform_odom_arg,
         platform_set_pose_service_arg,
+        wheel_odom_topic_arg,
         reset_platform_odom_node,
         imu_chain,
     ])

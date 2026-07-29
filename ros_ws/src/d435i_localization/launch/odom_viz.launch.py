@@ -6,35 +6,42 @@ bringup.launch.py are already up:
 
     ros2 launch d435i_localization odom_viz.launch.py
 
-The frames come from two disjoint TF trees and this launch bridges them:
+THE ROBOT'S POSE HERE COMES FROM d435i_localization, NOT FROM THE PLATFORM.
+RViz listens to the GLOBAL /tf, where bringup.launch.py's ekf_filter_node
+publishes odom -> base_link. So the robot model and the odom/base_link axes move
+according to this package's estimate, pitch included.
 
-  * The Clearpath platform publishes odom -> base_link, the wheel/chassis links
-    and robot_description under the robot namespace, on /husky3/tf(_static).
-  * bringup.launch.py publishes odom -> target_frame on the GLOBAL /tf_static.
+The frames still come from two trees, but the bridge now runs the other way:
+
+  * bringup.launch.py (this package) publishes odom -> base_link, plus
+    odom -> target_frame and the camera chain, on the GLOBAL /tf(_static).
     Its `namespace` argument does not change that -- tf2 broadcasters use the
     absolute /tf and /tf_static, so PushRosNamespace only renames the node.
+  * The Clearpath platform publishes its own odom -> base_link, the wheel and
+    chassis links, and robot_description under /husky3/tf(_static).
 
-RViz has one TF listener, so tf_relay copies the global transforms into the
-robot's tree and RViz listens there. Two relays run:
+RViz has one TF listener, so two relays import the platform's tree into the
+global one -- everything the robot MODEL needs, and nothing else:
 
-  * static_relay  -- global /tf_static -> /husky3/tf_static, for target_frame
-    and the camera frames.
-  * imu_pose_relay -- global /tf -> /husky3/tf, DYNAMIC, carrying exactly one
-    edge: odom -> base_link_imu, the D435i EKF's attitude estimate.
+  * platform_static_relay -- /husky3/tf_static -> /tf_static, the chassis
+    links. Excludes top_plate_link, which bringup already publishes globally.
+  * platform_links_relay  -- /husky3/tf -> /tf, DYNAMIC, the wheel joints.
+    Excludes base_link.
 
-The dynamic relay is only safe because ekf.yaml sets `base_link_frame_output:
-base_link_imu`, so the D435i EKF no longer claims odom -> base_link. The
-platform EKF keeps that edge to itself and continues to drive the robot model's
-pose; nothing is merged onto a shared edge. The allowlist below enforces that
-invariant here too, so a future bringup change cannot quietly leak a competing
-odom -> base_link onto the platform's tree.
+THAT `base_link` EXCLUSION IS THE WHOLE SAFETY PROPERTY. The platform EKF is
+still running and still broadcasting its own odom -> base_link on /husky3/tf.
+Relaying that edge would put two disagreeing publishers on the one edge RViz
+draws the robot from, and the pose would jitter between them. The exclusion
+drops it at the boundary, so this works whether or not the platform EKF is
+running -- no need to kill it. Do not remove the exclusion to "fix" a missing
+robot: if base_link is missing, bringup's EKF is not publishing, and importing
+the platform's estimate would hide that rather than fix it.
 
-Why relay rather than just pointing RViz at the global /tf: bringup's EKF fuses
-no position or velocity source at all (ekf.yaml has no odom0 and zeroes the
-linear rows of imu0_config), so the global tree's only pose is stuck at the
-origin. Rendering the robot from it would show a correctly-pitched Husky that
-never drives anywhere. Keeping the platform as the pose authority and importing
-just the attitude frame gets both: real position AND visible pitch.
+Consequence worth knowing: there is no longer a fallback. Previously the
+platform EKF supplied odom -> base_link and the robot always rendered. Now, if
+bringup's ekf_filter_node is down or starved of input, RViz shows no robot at
+all. That is intentional -- a visibly missing robot beats a robot silently drawn
+from the wrong filter.
 """
 
 import os
@@ -61,89 +68,89 @@ def generate_launch_description():
         description='RViz config to load',
     )
 
-    static_tf_source_arg = DeclareLaunchArgument(
-        'static_tf_source',
-        default_value='/tf_static',
-        description="Topic carrying bringup's static transforms (target_frame, camera_link)",
+    platform_static_tf_arg = DeclareLaunchArgument(
+        'platform_static_tf',
+        default_value='/husky3/tf_static',
+        description="Platform's static tf topic (chassis links), imported to /tf_static",
     )
 
-    dynamic_tf_source_arg = DeclareLaunchArgument(
-        'dynamic_tf_source',
-        default_value='/tf',
-        description="Topic carrying bringup's dynamic transforms (odom -> base_link_imu)",
+    platform_dynamic_tf_arg = DeclareLaunchArgument(
+        'platform_dynamic_tf',
+        default_value='/husky3/tf',
+        description="Platform's dynamic tf topic (wheel joints), imported to /tf",
     )
 
-    # Copies the global static transforms into the robot's tree so a single RViz
-    # TF listener sees target_frame and the robot model together. The output
-    # topic is relative, so PushRosNamespace resolves it to <namespace>/tf_static.
+    # The platform's chassis links, imported into the global tree so the robot
+    # model has something to attach to. Both topics are absolute, so this node's
+    # position inside the pushed namespace does not affect them.
     #
-    # top_plate_link is excluded: bringup.launch.py now hardcodes its own
-    # base_link -> top_plate_link static transform (to reparent camera_link),
-    # and husky3's own robot_state_publisher already publishes that same edge
-    # natively on this tree. Relaying bringup's copy on top would put two
-    # authorities on one edge -- exactly what this file's docstring already
-    # avoids for odom -> base_link.
-    tf_static_relay = Node(
+    # top_plate_link is excluded: bringup.launch.py hardcodes its own
+    # base_link -> top_plate_link (to reparent camera_link) onto the global
+    # /tf_static already, and husky3's robot_state_publisher publishes that same
+    # edge natively. Importing the platform's copy would put two authorities on
+    # one edge.
+    platform_static_relay = Node(
         package='d435i_localization',
         executable='tf_relay',
-        name='tf_static_relay',
+        name='platform_static_relay',
         parameters=[{
-            'input_topic': LaunchConfiguration('static_tf_source'),
-            'output_topic': 'tf_static',
+            'input_topic': LaunchConfiguration('platform_static_tf'),
+            'output_topic': '/tf_static',
             'latched': True,
             'exclude_child_frames': ['top_plate_link'],
         }],
         output='screen',
     )
 
-    # The D435i EKF's attitude estimate, imported onto the platform's tree so
-    # the "base_link_imu axis" display in odom_viz.rviz has something to draw.
+    # The platform's moving wheel joints, so the model's wheels turn.
     #
-    # include_child_frames is an ALLOWLIST, and base_link is deliberately not on
-    # it. The global /tf should carry only odom -> base_link_imu today, but this
-    # relay is the one place where a stray odom -> base_link could land on the
-    # platform's tree and start a tug-of-war over the robot's pose -- so the
-    # invariant is enforced here rather than assumed of the upstream topic.
-    imu_pose_relay = Node(
+    # base_link is EXCLUDED, and that exclusion is the safety property this whole
+    # file rests on -- see the docstring. The platform EKF is still publishing its
+    # own odom -> base_link on this topic; letting it through would put it in
+    # direct conflict with bringup's ekf_filter_node over the edge RViz draws the
+    # robot from. A denylist is right here (unlike the allowlist this relay
+    # replaced): the platform contributes many model links whose names we should
+    # not have to enumerate, and exactly one edge we must never accept.
+    platform_links_relay = Node(
         package='d435i_localization',
         executable='tf_relay',
-        name='imu_pose_relay',
+        name='platform_links_relay',
         parameters=[{
-            'input_topic': LaunchConfiguration('dynamic_tf_source'),
-            'output_topic': 'tf',
+            'input_topic': LaunchConfiguration('platform_dynamic_tf'),
+            'output_topic': '/tf',
             'latched': False,
-            'include_child_frames': ['base_link_imu'],
+            'exclude_child_frames': ['base_link'],
         }],
         output='screen',
     )
 
-    # Same remapping idiom clearpath_viz uses: inside the pushed namespace the
-    # relative 'tf'/'tf_static' resolve to /<namespace>/tf(_static), which is
-    # where the platform actually publishes. Without this RViz would subscribe
-    # to the absolute /tf, which has no publishers, and render nothing.
+    # NO tf remappings: RViz subscribes to the absolute /tf and /tf_static, which
+    # is where bringup's ekf_filter_node publishes odom -> base_link. That is the
+    # point of this launch file -- the pose on screen is this package's estimate.
+    #
+    # It stays inside PushRosNamespace anyway, because the RobotModel display's
+    # "Description Topic" is the relative `robot_description`, which still has to
+    # resolve to /<namespace>/robot_description where Clearpath publishes the
+    # URDF. Namespace drives robot_description; tf is deliberately left global.
     rviz = Node(
         package='rviz2',
         executable='rviz2',
         name='rviz2',
         arguments=['-d', LaunchConfiguration('rviz_config')],
-        remappings=[
-            ('/tf', 'tf'),
-            ('/tf_static', 'tf_static'),
-        ],
         output='screen',
     )
 
     viz_group = GroupAction([
         PushRosNamespace(LaunchConfiguration('namespace')),
-        tf_static_relay,
-        imu_pose_relay,
+        platform_static_relay,
+        platform_links_relay,
         rviz,
     ])
 
     return LaunchDescription([
         namespace_arg,
         rviz_config_arg,
-        static_tf_source_arg,
-        dynamic_tf_source_arg,
+        platform_static_tf_arg,
+        platform_dynamic_tf_arg,
         viz_group,
     ])

@@ -6,7 +6,6 @@ Panels:
         - /Global Options1
         - /odom axis1
         - /base_link axis1
-        - /base_link_imu axis (D435i attitude)1
         - /target_frame axis1
       Splitter Ratio: 0.5
     Tree Height: 700
@@ -74,20 +73,12 @@ Visualization Manager:
     # odom_viz.launch.py. Deliberately the SAME size as the base_link axis --
     # the whole point is comparing the two triads directly.
     #
-    # Read it as an ATTITUDE indicator, not a pose: ekf.yaml fuses no position
-    # or velocity, so this frame never translates and sits permanently on top
-    # of the odom triad above. That is useful rather than confusing -- odom is
-    # a known-level reference right beside it, so any real pitch/roll shows up
-    # as base_link_imu visibly tilting away from odom. If it stays glued to
-    # odom while the robot is physically nose-up, the IMU chain is the fault,
-    # not the visualization.
-    - Class: rviz_default_plugins/Axes
-      Name: base_link_imu axis (D435i attitude)
-      Enabled: true
-      Length: 0.5
-      Radius: 0.02
-      Reference Frame: base_link_imu
-      Value: true
+    # The former "base_link_imu axis" display is gone on purpose. That frame
+    # existed only while bringup's EKF was parked on its own child frame to
+    # avoid colliding with the platform EKF. It now publishes odom -> base_link
+    # directly, so the base_link axis above IS this package's estimate and a
+    # separate frame would be a duplicate. See ekf.yaml's note by
+    # base_link_frame_output if you want the side-by-side comparison back.
     - Class: rviz_default_plugins/Axes
       Name: target_frame axis
       Enabled: true

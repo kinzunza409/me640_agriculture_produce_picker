@@ -109,6 +109,85 @@ constant **0.30 rad (17.19°) nose-up pitch**.
 Not covered by any of this: whether the real D435i + madgwick chain actually
 produces pitch on the robot. That is still §5.3's job.
 
+### 1b. Stage 2 — wheel odometry fused (2026-07-29)
+
+`ekf.yaml` now fuses `odom0` alongside the IMU, so this filter estimates a real
+pose instead of attitude only:
+
+- `odom0: odom/wheel`, remapped by `bringup.launch.py` to
+  `/husky3/platform/odom` via the new **`wheel_odom_topic`** launch argument.
+- **Velocities only** (`vx`, `vy`). No pose field is fused, which makes this
+  filter completely independent of the platform EKF's odom origin — a velocity
+  is origin-free, so none of the reset_platform_odom mess can leak in. This
+  filter's odom origin is simply wherever it started, every launch.
+- `vy` is fused deliberately: Husky is differential drive so vy is genuinely ~0,
+  and that measured zero is a free non-holonomic constraint against lateral drift.
+- **Wheel yaw rate is NOT fused** (diverges from the original Stage 2 sketch).
+  Encoder yaw on a skid-steer is slip-contaminated, and this robot works loose
+  ground. The D435i gyro already owns all three angular rates. Flip index 11
+  back to `true` if yaw looks noisy on the gyro alone.
+- Linear acceleration stays off. odom0 would now bound the double integration,
+  but wheel odometry measures velocity directly, so differentiating MEMS accel
+  for the same quantity only adds noise.
+
+Validated live on the laptop, fake IMU at pitch 0.30 rad plus fake wheel odom at
+vx = 0.50 m/s:
+
+| Check | Result |
+|---|---|
+| position advances | x: 2.222 → 8.957 → 14.737 ✅ |
+| rate is correct | ~0.48 m/s = 0.5·cos(0.30) ✅ |
+| lateral constraint | y = 0.000 throughout ✅ |
+| pitch preserved | 0.300 rad, stable ✅ |
+| pitch→z coupling | z = −tan(0.30)·x ✅ (driving along a tilted body axis) |
+
+### ⚠️ PITCH SIGN CONVENTION
+
+ROS FLU (x forward, y left, z up) rotates about **+y = left**, so by the
+right-hand rule **positive pitch is NOSE-DOWN**. `R_y(θ)` maps the nose `(1,0,0)`
+to `(cosθ, 0, −sinθ)`.
+
+So when you tilt husky3 physically **nose-up**, expect `tf2_echo` to report a
+**negative** pitch. Do not read a minus sign as a bug or an inverted axis.
+(§1a's tables label 0.30 rad as "nose-up"; that labeling is wrong, the numbers
+and conclusions are not.)
+
+### 1c. Architecture flip — d435i_localization is now the pose authority
+
+Stage 2 made bringup's EKF a real pose estimator, so it took over `odom ->
+base_link` and RViz now renders **the robot model and odom from this package**.
+
+- `ekf.yaml`: `base_link_frame_output` **removed** — the filter publishes
+  `odom -> base_link` directly on the global `/tf`.
+- `odom_viz.launch.py`: **bridge direction inverted.** RViz's `('/tf','tf')`
+  remappings are gone, so it listens to the global tree. Two relays now import
+  the platform's tree *into* global:
+  - `platform_static_relay`: `/husky3/tf_static` → `/tf_static`, excluding `top_plate_link`
+  - `platform_links_relay`: `/husky3/tf` → `/tf`, excluding **`base_link`**
+- RViz stays inside `PushRosNamespace` regardless, because the RobotModel's
+  `Description Topic` is the relative `robot_description` and must still resolve
+  to `/husky3/robot_description`.
+- The `base_link_imu` axis display is removed; `base_link` *is* this estimate now.
+
+**The `base_link` exclusion is the entire safety property.** The platform EKF
+keeps running and keeps publishing its own `odom -> base_link`; the relay drops
+it at the boundary. **You do not need to kill the platform EKF for this to work.**
+
+Verified live with a deliberately competing platform publisher (level pose,
+x=99.0) running against bringup's EKF (pitch 0.30):
+
+| Check | Result |
+|---|---|
+| `/tf` `odom -> base_link` observed pitches | **`[0.3]` only** ✅ — platform's 0.0 never appeared |
+| `base_link -> front_left_wheel_link` imported | ✅ wheels still render |
+| `/tf_static` | `base_link -> chassis_link` only; `top_plate_link` dropped ✅ |
+
+**Regression to accept:** there is no fallback any more. Previously the platform
+EKF supplied `odom -> base_link` and the robot always drew. Now if bringup's
+`ekf_filter_node` is down or starved, RViz shows **no robot at all**. That is
+intentional — a visibly missing robot beats one silently drawn from the wrong
+filter — but it does mean "no robot in RViz" is now a bringup-side diagnosis.
+
 ### Fail-safe note
 
 `imu_pose_relay` uses an **allowlist** (`include_child_frames: ['base_link_imu']`),
