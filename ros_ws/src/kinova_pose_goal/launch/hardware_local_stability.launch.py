@@ -67,6 +67,7 @@ def generate_launch_description():
             'robot_ip': LaunchConfiguration('robot_ip'),
             'use_fake_hardware': 'false',
             'use_internal_bus_gripper_comm': 'true',
+            'require_recording_marker': 'true',
         }.items(),
     )
 
@@ -95,9 +96,9 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_pitch', default_value='0.0'),
         DeclareLaunchArgument(
             'camera_yaw',
-            default_value='0.0',
-            description='D435i yaw relative to the Kinova planning base. Both are '
-                        'currently assumed rear-facing relative to Husky.',
+            default_value='3.14159265358979',
+            description='Measured rear-facing D435i yaw relative to Husky base_link. '
+                        'Override only after a diagnostic-only direction check.',
         ),
         d435i_imu,
         stabilized_frame,

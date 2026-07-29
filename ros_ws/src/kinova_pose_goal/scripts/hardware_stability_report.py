@@ -91,6 +91,13 @@ def angular_distance(a, b):
     return 2.0 * math.acos(max(0.0, min(1.0, dot)))
 
 
+def world_tilt_delta(reference, current):
+    """Return roll/pitch change in world axes while intentionally ignoring yaw."""
+    world_delta = multiply(current, conjugate(reference))
+    roll, pitch, _ = rpy(world_delta)
+    return roll, pitch, math.hypot(roll, pitch)
+
+
 def rms(values):
     return math.sqrt(statistics.fmean(value * value for value in values)) if values else None
 
@@ -158,12 +165,19 @@ def main():
 
     tree = TransformTree()
     latest_world_base = None
+    reference_world_base = None
+    reference_world_ee = None
+    last_command_time = None
     target_count = 0
     command_times = []
     status_codes = []
     odom_positions = []
     chassis_tilt = []
+    chassis_roll = []
+    chassis_pitch = []
     ee_tilt = []
+    ee_roll = []
+    ee_pitch = []
     tracking_position_errors = []
     tracking_orientation_errors = []
 
@@ -174,12 +188,21 @@ def main():
         if topic in ('/tf', '/tf_static'):
             for transform in message.transforms:
                 tree.update(transform)
-            if latest_world_base is not None:
+            message_time = timestamp / 1.0e9
+            tracking_active = (
+                last_command_time is not None and
+                message_time - last_command_time <= 0.2
+            )
+            if latest_world_base is not None and tracking_active:
                 base_to_ee = tree.lookup('base_link', 'end_effector_link')
                 if base_to_ee is not None:
                     world_to_ee = multiply(latest_world_base, base_to_ee[1])
-                    roll, pitch, _ = rpy(world_to_ee)
-                    ee_tilt.append(math.hypot(roll, pitch))
+                    if reference_world_ee is None:
+                        reference_world_ee = world_to_ee
+                    roll, pitch, tilt = world_tilt_delta(reference_world_ee, world_to_ee)
+                    ee_roll.append(roll)
+                    ee_pitch.append(pitch)
+                    ee_tilt.append(tilt)
             continue
 
         if topic == '/imu/data':
@@ -187,8 +210,18 @@ def main():
             base_to_sensor = tree.lookup('base_link', message.header.frame_id)
             if base_to_sensor is not None:
                 latest_world_base = multiply(world_to_sensor, conjugate(base_to_sensor[1]))
-                roll, pitch, _ = rpy(latest_world_base)
-                chassis_tilt.append(math.hypot(roll, pitch))
+                message_time = timestamp / 1.0e9
+                tracking_active = (
+                    last_command_time is not None and
+                    message_time - last_command_time <= 0.2
+                )
+                if reference_world_base is not None and tracking_active:
+                    roll, pitch, tilt = world_tilt_delta(
+                        reference_world_base, latest_world_base
+                    )
+                    chassis_roll.append(roll)
+                    chassis_pitch.append(pitch)
+                    chassis_tilt.append(tilt)
             continue
 
         if topic == '/kinova/target_pose':
@@ -200,16 +233,24 @@ def main():
             continue
 
         if topic == '/husky3/platform/odom':
-            odom_positions.append(vector3(message.pose.pose.position))
+            message_time = timestamp / 1.0e9
+            if last_command_time is not None and message_time - last_command_time <= 0.2:
+                odom_positions.append(vector3(message.pose.pose.position))
             continue
 
         if topic == '/servo_node/pose_target_cmds':
-            command_times.append(timestamp / 1.0e9)
-            base_to_bracelet = tree.lookup('base_link', 'bracelet_link')
-            if base_to_bracelet is not None:
+            command_time = timestamp / 1.0e9
+            command_times.append(command_time)
+            last_command_time = command_time
+            if reference_world_base is None and latest_world_base is not None:
+                reference_world_base = latest_world_base
+            base_to_ee = tree.lookup('base_link', 'end_effector_link')
+            if base_to_ee is not None:
                 desired_position = vector3(message.pose.position)
                 desired_orientation = quaternion(message.pose.orientation)
-                actual_position, actual_orientation = base_to_bracelet
+                actual_position, actual_orientation = base_to_ee
+                if reference_world_ee is None and latest_world_base is not None:
+                    reference_world_ee = multiply(latest_world_base, actual_orientation)
                 tracking_position_errors.append(math.sqrt(sum(
                     (desired_position[index] - actual_position[index]) ** 2
                     for index in range(3)
@@ -272,13 +313,26 @@ def main():
         'chassis_tilt_rms_deg': (
             math.degrees(chassis_rms) if chassis_rms is not None else None
         ),
+        'chassis_roll_rms_deg': (
+            math.degrees(rms(chassis_roll)) if chassis_roll else None
+        ),
+        'chassis_pitch_rms_deg': (
+            math.degrees(rms(chassis_pitch)) if chassis_pitch else None
+        ),
         'end_effector_tilt_rms_deg': (
             math.degrees(ee_rms) if ee_rms is not None else None
+        ),
+        'end_effector_roll_rms_deg': (
+            math.degrees(rms(ee_roll)) if ee_roll else None
+        ),
+        'end_effector_pitch_rms_deg': (
+            math.degrees(rms(ee_pitch)) if ee_pitch else None
         ),
         'tilt_rms_ratio': tilt_ratio,
         'gates': gates,
         'notes': [
             'IMU-only roll/pitch compensation is evaluated.',
+            'Tilt metrics remove common world-yaw changes before roll/pitch evaluation.',
             'Independent low-frequency chassis heave is not an acceptance gate.',
             'tilt_reduction is informational when chassis RMS tilt is below 1 degree.',
         ],

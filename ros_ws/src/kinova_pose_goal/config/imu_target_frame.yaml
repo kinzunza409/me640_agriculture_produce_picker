@@ -8,6 +8,7 @@ imu_target_frame:
     ee_frame: end_effector_link
     target_topic: /kinova/target_pose
     diagnostic_topic: /kinova/target_frame_compensation
+    measured_tilt_topic: /kinova/measured_chassis_tilt
     calibration_samples: 60
     filter_time_constant: 0.20
     max_tilt_rate: 0.8

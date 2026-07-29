@@ -56,10 +56,16 @@ install(
   DESTINATION lib/${PROJECT_NAME}
   RENAME hardware_stability_report
 )
+install(
+  PROGRAMS scripts/record_hardware_stability_bag.sh
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME record_hardware_stability_bag
+)
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(ament_cmake_pytest REQUIRED)
   ament_add_gtest(test_imu_compensation test/test_imu_compensation.cpp)
   if(TARGET test_imu_compensation)
     target_include_directories(test_imu_compensation PRIVATE include)
@@ -78,6 +84,11 @@ if(BUILD_TESTING)
       tf2_geometry_msgs
     )
   endif()
+
+  ament_add_pytest_test(
+    test_hardware_stability_report
+    test/test_hardware_stability_report.py
+  )
 endif()
 
 ament_package()

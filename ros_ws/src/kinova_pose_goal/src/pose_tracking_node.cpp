@@ -3,11 +3,14 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -101,7 +104,7 @@ public:
     tracked_frame_ = normalized_frame(
       declare_parameter<std::string>("tracked_frame", "end_effector_link"));
     servo_command_frame_ = normalized_frame(
-      declare_parameter<std::string>("servo_command_frame", "bracelet_link"));
+      declare_parameter<std::string>("servo_command_frame", "end_effector_link"));
 
     republish_rate_ = std::max(
       1.0, declare_parameter<double>("target_republish_rate", 50.0));
@@ -120,10 +123,37 @@ public:
       0.0, declare_parameter<double>("servo_status_grace_period", 1.0));
     servo_pause_delay_ = std::max(
       0.0, declare_parameter<double>("servo_pause_delay", 0.3));
+    enable_guard_joints_ = declare_parameter<std::vector<std::string>>(
+      "enable_guard_joints", {"joint_2", "joint_4", "joint_6"});
+    enable_guard_lower_bounds_ = declare_parameter<std::vector<double>>(
+      "enable_guard_lower_bounds", {-2.04, -2.35, -1.89});
+    enable_guard_upper_bounds_ = declare_parameter<std::vector<double>>(
+      "enable_guard_upper_bounds", {2.04, 2.35, 1.89});
+    max_initial_translation_error_ = std::max(
+      0.0, declare_parameter<double>("max_initial_translation_error", 0.01));
+    max_initial_rotation_error_ = std::max(
+      0.0, declare_parameter<double>("max_initial_rotation_error", 0.035));
+    require_recording_marker_ = declare_parameter<bool>("require_recording_marker", false);
+    recording_ready_file_ = declare_parameter<std::string>(
+      "recording_ready_file", "/tmp/kinova_rosbag_ready");
 
     if (planning_frame_.empty() || tracked_frame_.empty() || servo_command_frame_.empty()) {
       throw std::runtime_error(
               "planning_frame, tracked_frame, and servo_command_frame must not be empty");
+    }
+    if (enable_guard_joints_.size() != enable_guard_lower_bounds_.size() ||
+      enable_guard_joints_.size() != enable_guard_upper_bounds_.size())
+    {
+      throw std::runtime_error("enable guard joint and bound arrays must have equal lengths");
+    }
+    for (std::size_t index = 0; index < enable_guard_joints_.size(); ++index) {
+      if (enable_guard_joints_[index].empty() ||
+        !finite(enable_guard_lower_bounds_[index]) ||
+        !finite(enable_guard_upper_bounds_[index]) ||
+        enable_guard_lower_bounds_[index] >= enable_guard_upper_bounds_[index])
+      {
+        throw std::runtime_error("enable guard joints and bounds must be valid");
+      }
     }
 
     tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
@@ -203,6 +233,11 @@ private:
     if (!message->name.empty() && message->name.size() == message->position.size()) {
       joint_state_received_ = true;
       last_joint_state_receipt_ = SteadyClock::now();
+      for (std::size_t index = 0; index < message->name.size(); ++index) {
+        if (finite(message->position[index])) {
+          joint_positions_[message->name[index]] = message->position[index];
+        }
+      }
     }
   }
 
@@ -247,6 +282,32 @@ private:
       reject_enable(response, "joint state is unavailable or stale");
       return;
     }
+    for (std::size_t index = 0; index < enable_guard_joints_.size(); ++index) {
+      const auto position = joint_positions_.find(enable_guard_joints_[index]);
+      if (position == joint_positions_.end()) {
+        reject_enable(
+          response, "joint state does not contain enable guard joint '" +
+          enable_guard_joints_[index] + "'");
+        return;
+      }
+      if (position->second < enable_guard_lower_bounds_[index] ||
+        position->second > enable_guard_upper_bounds_[index])
+      {
+        reject_enable(
+          response, enable_guard_joints_[index] + "=" +
+          std::to_string(position->second) +
+          " rad is outside safe enable range [" +
+          std::to_string(enable_guard_lower_bounds_[index]) + ", " +
+          std::to_string(enable_guard_upper_bounds_[index]) + "] rad");
+        return;
+      }
+    }
+    if (require_recording_marker_ && !std::filesystem::exists(recording_ready_file_)) {
+      reject_enable(
+        response, "hardware test recording is not ready; missing '" +
+        recording_ready_file_ + "'");
+      return;
+    }
     if (!pause_client_->service_is_ready() || pause_request_in_flight_) {
       reject_enable(response, "MoveIt Servo pause service is not ready");
       return;
@@ -261,6 +322,12 @@ private:
       reject_enable(
         response, "waiting for " + std::to_string(required_samples - valid_tf_samples_) +
         " additional valid TF sample(s)");
+      return;
+    }
+
+    std::string initial_error;
+    if (!initial_target_error_is_safe(initial_error)) {
+      reject_enable(response, initial_error);
       return;
     }
 
@@ -362,6 +429,64 @@ private:
 
     command.pose = servo_tip_pose_for_tracked_pose(
       desired_tracked_pose.pose, servo_to_tracked.transform);
+    return true;
+  }
+
+  bool initial_target_error_is_safe(std::string & reason)
+  {
+    geometry_msgs::msg::PoseStamped desired_pose;
+    try {
+      tf2::doTransform(*target_, desired_pose, *last_target_transform_);
+    } catch (const tf2::TransformException & error) {
+      reason = std::string("failed to transform initial target pose: ") + error.what();
+      return false;
+    }
+
+    geometry_msgs::msg::TransformStamped current_transform;
+    try {
+      current_transform = tf_buffer_->lookupTransform(
+        planning_frame_, tracked_frame_, tf2::TimePointZero,
+        tf2::durationFromSec(std::min(tf_timeout_, 0.02)));
+    } catch (const tf2::TransformException & error) {
+      reason = "current end-effector TF unavailable: " + std::string(error.what());
+      return false;
+    }
+
+    const auto & desired_position = desired_pose.pose.position;
+    const auto & current_position = current_transform.transform.translation;
+    const double dx = desired_position.x - current_position.x;
+    const double dy = desired_position.y - current_position.y;
+    const double dz = desired_position.z - current_position.z;
+    const double translation_error = std::sqrt(dx * dx + dy * dy + dz * dz);
+
+    const auto & desired_q = desired_pose.pose.orientation;
+    const auto & current_q = current_transform.transform.rotation;
+    const double desired_norm = std::sqrt(
+      desired_q.x * desired_q.x + desired_q.y * desired_q.y +
+      desired_q.z * desired_q.z + desired_q.w * desired_q.w);
+    const double current_norm = std::sqrt(
+      current_q.x * current_q.x + current_q.y * current_q.y +
+      current_q.z * current_q.z + current_q.w * current_q.w);
+    if (desired_norm < 1.0e-12 || current_norm < 1.0e-12) {
+      reason = "initial target or end-effector orientation is invalid";
+      return false;
+    }
+    const double dot = std::abs(
+      (desired_q.x * current_q.x + desired_q.y * current_q.y +
+      desired_q.z * current_q.z + desired_q.w * current_q.w) /
+      (desired_norm * current_norm));
+    const double rotation_error = 2.0 * std::acos(std::clamp(dot, 0.0, 1.0));
+
+    if (translation_error > max_initial_translation_error_ ||
+      rotation_error > max_initial_rotation_error_)
+    {
+      reason = "initial target error is too large: translation=" +
+        std::to_string(translation_error) + " m (limit " +
+        std::to_string(max_initial_translation_error_) + "), rotation=" +
+        std::to_string(rotation_error) + " rad (limit " +
+        std::to_string(max_initial_rotation_error_) + "); recapture at rest";
+      return false;
+    }
     return true;
   }
 
@@ -535,6 +660,7 @@ private:
 
   std::optional<geometry_msgs::msg::PoseStamped> target_;
   std::optional<geometry_msgs::msg::TransformStamped> last_target_transform_;
+  std::unordered_map<std::string, double> joint_positions_;
   std::string target_topic_;
   std::string pose_command_topic_;
   std::string joint_state_topic_;
@@ -543,6 +669,10 @@ private:
   std::string planning_frame_;
   std::string tracked_frame_;
   std::string servo_command_frame_;
+  std::vector<std::string> enable_guard_joints_;
+  std::vector<double> enable_guard_lower_bounds_;
+  std::vector<double> enable_guard_upper_bounds_;
+  std::string recording_ready_file_;
   std::string fault_reason_;
   std::string last_tf_error_;
   std::string last_servo_status_message_;
@@ -554,6 +684,8 @@ private:
   double servo_status_timeout_;
   double servo_status_grace_period_;
   double servo_pause_delay_;
+  double max_initial_translation_error_;
+  double max_initial_rotation_error_;
   int64_t valid_samples_to_recover_;
   int64_t valid_tf_samples_{0};
   int8_t last_servo_status_code_{moveit_msgs::msg::ServoStatus::NO_WARNING};
@@ -563,6 +695,7 @@ private:
   bool servo_status_received_{false};
   bool pause_pending_{false};
   bool pause_request_in_flight_{false};
+  bool require_recording_marker_{false};
   SteadyClock::time_point enabled_at_{SteadyClock::now()};
   SteadyClock::time_point last_joint_state_receipt_{SteadyClock::now()};
   SteadyClock::time_point last_servo_status_receipt_{SteadyClock::now()};

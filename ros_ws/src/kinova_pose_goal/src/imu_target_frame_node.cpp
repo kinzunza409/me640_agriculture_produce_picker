@@ -56,6 +56,8 @@ public:
     target_topic_ = declare_parameter<std::string>("target_topic", "/kinova/target_pose");
     diagnostic_topic_ = declare_parameter<std::string>(
       "diagnostic_topic", "/kinova/target_frame_compensation");
+    measured_tilt_topic_ = declare_parameter<std::string>(
+      "measured_tilt_topic", "/kinova/measured_chassis_tilt");
     calibration_samples_ = std::max<int64_t>(
       10, declare_parameter<int64_t>("calibration_samples", 60));
     filter_time_constant_ = std::max(
@@ -99,6 +101,8 @@ public:
       target_topic_, rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local());
     diagnostic_publisher_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
       diagnostic_topic_, rclcpp::SystemDefaultsQoS());
+    measured_tilt_publisher_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
+      measured_tilt_topic_, rclcpp::SystemDefaultsQoS());
     imu_subscription_ = create_subscription<sensor_msgs::msg::Imu>(
       imu_topic_, rclcpp::SensorDataQoS(),
       std::bind(&ImuTargetFrameNode::imu_callback, this, std::placeholders::_1));
@@ -254,8 +258,8 @@ private:
     tf2::Quaternion q_base_sensor;
     tf2::fromMsg(base_to_sensor.transform.rotation, q_base_sensor);
     q_base_sensor.normalize();
-    tf2::Quaternion q_world_base = q_world_sensor * q_base_sensor.inverse();
-    q_world_base.normalize();
+    const tf2::Quaternion q_world_base = world_from_base_orientation(
+      q_world_sensor, q_base_sensor);
 
     double roll = 0.0;
     double pitch = 0.0;
@@ -373,6 +377,13 @@ private:
     diagnostic.vector.z = -heave;
     diagnostic_publisher_->publish(diagnostic);
 
+    geometry_msgs::msg::Vector3Stamped measured_tilt;
+    measured_tilt.header = transform.header;
+    measured_tilt.vector.x = filtered_roll_delta_;
+    measured_tilt.vector.y = filtered_pitch_delta_;
+    measured_tilt.vector.z = yaw;
+    measured_tilt_publisher_->publish(measured_tilt);
+
     have_published_tf_ = true;
     stale_reported_ = false;
     last_published_tf_time_ = SteadyClock::now();
@@ -397,6 +408,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_subscription_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr target_publisher_;
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr diagnostic_publisher_;
+  rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr measured_tilt_publisher_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr recalibrate_service_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr capture_service_;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr heave_service_;
@@ -408,6 +420,7 @@ private:
   std::string ee_frame_;
   std::string target_topic_;
   std::string diagnostic_topic_;
+  std::string measured_tilt_topic_;
   int64_t calibration_samples_;
   int calibration_count_{0};
   double filter_time_constant_;

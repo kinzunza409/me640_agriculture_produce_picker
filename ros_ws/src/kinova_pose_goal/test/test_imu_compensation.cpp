@@ -1,4 +1,5 @@
 #include <cmath>
+#include <utility>
 
 #include <gtest/gtest.h>
 #include <tf2/LinearMath/Matrix3x3.h>
@@ -20,6 +21,23 @@ TEST(ImuCompensation, LevelBaseNeedsNoRotation)
   EXPECT_NEAR(std::abs(correction.w()), 1.0, kTolerance);
 }
 
+TEST(ImuCompensation, RearFacingSensorExtrinsicRecoversBaseOrientation)
+{
+  tf2::Quaternion world_from_base;
+  world_from_base.setRPY(5.0 * M_PI / 180.0, -3.0 * M_PI / 180.0, 0.4);
+  tf2::Quaternion base_from_sensor;
+  base_from_sensor.setRPY(0.0, 0.0, M_PI);
+  tf2::Quaternion world_from_sensor = world_from_base * base_from_sensor;
+  world_from_sensor.normalize();
+
+  const auto recovered = kinova_pose_goal::world_from_base_orientation(
+    world_from_sensor, base_from_sensor);
+  const double dot = std::abs(
+    recovered.x() * world_from_base.x() + recovered.y() * world_from_base.y() +
+    recovered.z() * world_from_base.z() + recovered.w() * world_from_base.w());
+  EXPECT_NEAR(dot, 1.0, kTolerance);
+}
+
 TEST(ImuCompensation, PositiveRollProducesOppositeCorrection)
 {
   const double five_degrees = 5.0 * M_PI / 180.0;
@@ -31,6 +49,45 @@ TEST(ImuCompensation, PositiveRollProducesOppositeCorrection)
   tf2::Matrix3x3(correction).getRPY(roll, pitch, yaw);
   EXPECT_NEAR(roll, -five_degrees, kTolerance);
   EXPECT_NEAR(pitch, 0.0, kTolerance);
+}
+
+TEST(ImuCompensation, PositiveAndNegativePitchProduceOppositeCorrection)
+{
+  const double four_degrees = 4.0 * M_PI / 180.0;
+  for (const double input_pitch : {four_degrees, -four_degrees}) {
+    const auto correction = kinova_pose_goal::base_to_level_target_orientation(
+      0.0, 0.0, 0.0, 0.0, input_pitch);
+    double roll = 0.0;
+    double pitch = 0.0;
+    double yaw = 0.0;
+    tf2::Matrix3x3(correction).getRPY(roll, pitch, yaw);
+    EXPECT_NEAR(roll, 0.0, kTolerance);
+    EXPECT_NEAR(pitch, -input_pitch, kTolerance);
+  }
+}
+
+TEST(ImuCompensation, CompositeOrientationCancelsRollAndPitchAtAnyYaw)
+{
+  const double baseline_roll = 1.0 * M_PI / 180.0;
+  const double baseline_pitch = -1.5 * M_PI / 180.0;
+  for (const double yaw : {0.0, 0.7, M_PI}) {
+    for (const auto & disturbance : {
+        std::pair<double, double>{5.0 * M_PI / 180.0, 0.0},
+        std::pair<double, double>{-5.0 * M_PI / 180.0, 0.0},
+        std::pair<double, double>{0.0, 4.0 * M_PI / 180.0},
+        std::pair<double, double>{0.0, -4.0 * M_PI / 180.0}})
+    {
+      const auto compensated = kinova_pose_goal::world_from_compensated_target(
+        baseline_roll, baseline_pitch, yaw, disturbance.first, disturbance.second);
+      double roll = 0.0;
+      double pitch = 0.0;
+      double compensated_yaw = 0.0;
+      tf2::Matrix3x3(compensated).getRPY(roll, pitch, compensated_yaw);
+      EXPECT_NEAR(roll, baseline_roll, kTolerance);
+      EXPECT_NEAR(pitch, baseline_pitch, kTolerance);
+      EXPECT_NEAR(kinova_pose_goal::angle_delta(compensated_yaw, yaw), 0.0, kTolerance);
+    }
+  }
 }
 
 TEST(ImuCompensation, VehicleYawIsNotCompensated)

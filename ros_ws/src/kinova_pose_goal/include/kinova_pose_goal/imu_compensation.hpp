@@ -28,6 +28,15 @@ inline double apply_deadband(double value, double deadband)
   return value - std::copysign(deadband, value);
 }
 
+inline tf2::Quaternion world_from_base_orientation(
+  const tf2::Quaternion & world_from_sensor,
+  const tf2::Quaternion & base_from_sensor)
+{
+  tf2::Quaternion result = world_from_sensor * base_from_sensor.inverse();
+  result.normalize();
+  return result;
+}
+
 inline tf2::Quaternion base_to_level_target_orientation(
   double baseline_roll, double baseline_pitch, double current_yaw,
   double roll_delta, double pitch_delta)
@@ -40,6 +49,21 @@ inline tf2::Quaternion base_to_level_target_orientation(
   tf2::Quaternion base_from_target = world_from_base.inverse() * world_from_target;
   base_from_target.normalize();
   return base_from_target;
+}
+
+inline tf2::Quaternion world_from_compensated_target(
+  double baseline_roll, double baseline_pitch, double current_yaw,
+  double roll_delta, double pitch_delta)
+{
+  tf2::Quaternion world_from_base;
+  world_from_base.setRPY(
+    baseline_roll + roll_delta, baseline_pitch + pitch_delta, current_yaw);
+  world_from_base.normalize();
+  tf2::Quaternion world_from_target = world_from_base *
+    base_to_level_target_orientation(
+    baseline_roll, baseline_pitch, current_yaw, roll_delta, pitch_delta);
+  world_from_target.normalize();
+  return world_from_target;
 }
 
 inline tf2::Vector3 base_vertical_compensation(

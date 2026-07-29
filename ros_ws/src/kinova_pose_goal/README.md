@@ -35,10 +35,10 @@ arm geometry.
 - Servo status: `/servo_node/status`
 - diagnostic correction: `/kinova/target_frame_compensation`
 - public controlled frame: `end_effector_link`
-- official MoveIt Servo tip: `bracelet_link`
+- installed Jazzy Kortex MoveIt Servo tip: `end_effector_link`
 
-The fixed `bracelet_link -> end_effector_link` tool transform is removed before
-commands are sent to MoveIt Servo. Tracking starts disabled. Invalid or stale
+The tracked frame and the installed Kortex SRDF manipulator tip must match.
+Tracking starts disabled. Invalid or stale
 TF, stale joints/status, discontinuities, singularity, collision, invalid Servo
 status, or joint bounds latch a fault, stop commands, and request a smooth
 Servo pause. Recovery requires valid TF samples and an explicit enable call.
@@ -72,7 +72,7 @@ Start the official Kortex robot/ros2_control launch in one terminal. In another:
 ```bash
 ros2 launch kinova_pose_goal hardware_local_stability.launch.py \
   robot_ip:=192.168.1.10 \
-  camera_yaw:=0.0 \
+  camera_yaw:=3.14159265358979 \
   enable_heave_compensation:=false
 ```
 

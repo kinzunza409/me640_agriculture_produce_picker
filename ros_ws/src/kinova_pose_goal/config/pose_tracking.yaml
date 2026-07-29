@@ -6,10 +6,11 @@ kinova_pose_tracker:
     servo_status_topic: /servo_node/status
     servo_pause_service: /servo_node/pause_servo
     planning_frame: base_link
-    # The public target describes end_effector_link. The official Kortex
-    # MoveIt group commands bracelet_link, so remove the fixed tool offset.
+    # The installed Jazzy Kortex SRDF defines the manipulator chain tip as
+    # end_effector_link. Pose commands must target that same link; converting
+    # them to bracelet_link creates an immediate fixed-tool pose error.
     tracked_frame: end_effector_link
-    servo_command_frame: bracelet_link
+    servo_command_frame: end_effector_link
     target_republish_rate: 50.0
     tf_timeout: 0.2
     max_translation_jump: 0.02
@@ -20,4 +21,14 @@ kinova_pose_tracker:
     servo_status_grace_period: 1.0
     # Must exceed MoveIt Servo's incoming_command_timeout so it can smooth-halt first.
     servo_pause_delay: 0.3
+    # Bounded Gen3 joints 2/4/6 use about 0.20 rad of field-test margin.
+    # The Kortex Home observed on 2026-07-29 put joint_4 at about -2.58 rad.
+    enable_guard_joints: [joint_2, joint_4, joint_6]
+    enable_guard_lower_bounds: [-2.04, -2.35, -1.89]
+    enable_guard_upper_bounds: [2.04, 2.35, 1.89]
+    # Reject enable instead of allowing an unexpected initial arm jump.
+    max_initial_translation_error: 0.01
+    max_initial_rotation_error: 0.035
+    require_recording_marker: false
+    recording_ready_file: /tmp/kinova_rosbag_ready
     use_sim_time: false

@@ -3,7 +3,7 @@ from pathlib import Path
 import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, TimerAction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
@@ -58,27 +58,19 @@ def _launch_setup(context):
         executable='pose_tracking_node',
         name='kinova_pose_tracker',
         output='screen',
-        parameters=[str(package_share / 'config' / 'pose_tracking.yaml')],
-    )
-
-    select_pose_commands = TimerAction(
-        period=1.0,
-        actions=[
-            ExecuteProcess(
-                cmd=[
-                    'ros2',
-                    'service',
-                    'call',
-                    '/servo_node/switch_command_type',
-                    'moveit_msgs/srv/ServoCommandType',
-                    '{command_type: 2}',
-                ],
-                output='screen',
-            )
+        parameters=[
+            str(package_share / 'config' / 'pose_tracking.yaml'),
+            {
+                'require_recording_marker': LaunchConfiguration(
+                    'require_recording_marker'
+                )
+            },
         ],
     )
 
-    return [servo_node, tracker_node, select_pose_commands]
+    # Command selection remains an explicit field-test step. A timed ros2 CLI
+    # process here could race Servo startup and remain blocked indefinitely.
+    return [servo_node, tracker_node]
 
 
 def generate_launch_description():
@@ -98,6 +90,12 @@ def generate_launch_description():
                 'use_internal_bus_gripper_comm',
                 default_value='true',
                 choices=['true', 'false'],
+            ),
+            DeclareLaunchArgument(
+                'require_recording_marker',
+                default_value='false',
+                choices=['true', 'false'],
+                description='Reject tracker enable until the field rosbag is ready.',
             ),
             OpaqueFunction(function=_launch_setup),
         ]
