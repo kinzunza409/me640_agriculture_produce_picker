@@ -10,6 +10,8 @@ Only the platform's odom is reset here. This package's own D435i EKF
 launch since it's a fresh process -- nothing to reset there.
 """
 
+import sys
+
 import rclpy
 from rclpy.node import Node
 from robot_localization.srv import SetPose
@@ -57,11 +59,12 @@ def main(args=None):
     rclpy.init(args=args)
     node = ResetPlatformOdom()
     try:
-        node.reset()
+        ok = node.reset()
     finally:
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == '__main__':
