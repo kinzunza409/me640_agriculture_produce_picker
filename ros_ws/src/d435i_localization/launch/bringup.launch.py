@@ -41,24 +41,25 @@ def generate_launch_description():
     top_plate_pitch_arg = DeclareLaunchArgument('top_plate_pitch', default_value='0.0')
     top_plate_yaw_arg = DeclareLaunchArgument('top_plate_yaw', default_value='0.0')
 
-    # Measured base_link -> camera_link mount offset: 11 in (0.2794 m) behind
-    # base_link, 1 in (0.0254 m) above it, laterally centred, mounted level,
-    # lens pointing at the rear of the robot (yaw = pi). Re-expressed here
-    # relative to top_plate_link, not base_link: since base_link ->
-    # top_plate_link is a pure +0.245 m z translation with identity rotation,
-    # camera_z is just the original 0.0254 minus that offset (-0.2196) --
-    # x/y/roll/pitch/yaw are unchanged by the reparenting.
+    # Measured top_plate_link -> camera_link mount offset: 11 in (0.2794 m)
+    # in front of top_plate_link's origin, 1 in (0.0254 m) above the plate
+    # surface (mounted on top of the plate, not the plate's own origin
+    # height), laterally centred, mounted level, lens pointing at the front
+    # of the robot (yaw = 0). Measured directly against top_plate_link, not
+    # derived from the old base_link-relative offset -- this camera sits
+    # well above base_link -> top_plate_link's 0.245 m rise, not below it.
     #
-    # The yaw = pi only flips the gyro's x/y axes; z (yaw rate) passes through
-    # unchanged, so rear-facing costs the EKF nothing. Pitch is the dangerous
-    # one -- it leaks pitch rate into yaw rate at sin(pitch), and the D435i is
-    # the only gyro on this robot, so nothing would correct it. Confirmed 0.
-    camera_x_arg = DeclareLaunchArgument('camera_x', default_value='-0.2794')
+    # Front-facing mount (yaw = 0): the D435i's gyro x/y axes line up
+    # directly with base_link's, no flip needed. Pitch is still the
+    # dangerous axis -- it leaks pitch rate into yaw rate at sin(pitch), and
+    # the D435i is the only gyro on this robot, so nothing would correct it.
+    # Confirmed 0.
+    camera_x_arg = DeclareLaunchArgument('camera_x', default_value='0.2794')
     camera_y_arg = DeclareLaunchArgument('camera_y', default_value='0.0')
-    camera_z_arg = DeclareLaunchArgument('camera_z', default_value='-0.2196')
+    camera_z_arg = DeclareLaunchArgument('camera_z', default_value='0.0254')
     camera_roll_arg = DeclareLaunchArgument('camera_roll', default_value='0.0')
     camera_pitch_arg = DeclareLaunchArgument('camera_pitch', default_value='0.0')
-    camera_yaw_arg = DeclareLaunchArgument('camera_yaw', default_value='3.14159265358979')
+    camera_yaw_arg = DeclareLaunchArgument('camera_yaw', default_value='0.0')
 
     # Fixed goal pose parented to odom, so it holds still while the robot
     # drives. Default is 0.5 m to the robot's right at boot (-Y is right under
