@@ -12,6 +12,26 @@ ekf_filter_node:
     base_link_frame: base_link
     world_frame: odom
 
+    # Publish odom -> base_link_imu, NOT odom -> base_link. husky3's platform
+    # EKF already broadcasts odom -> base_link, and two publishers on one tf
+    # edge make the pose jitter between them (see bringup.launch.py's note by
+    # ekf_node). Giving this filter its own child frame makes the two trees
+    # disjoint, so they can be merged onto a single topic and displayed side by
+    # side -- which is what lets RViz show this filter's pitch at all.
+    #
+    # base_link_frame stays base_link on purpose: that one is the frame the
+    # filter transforms INCOMING sensor data into, and imu/data only reaches it
+    # via the static chain camera_imu_optical_frame -> ... -> base_link. Point
+    # base_link_frame at base_link_imu and that lookup fails, silently dropping
+    # every IMU message. base_link_output_frame only renames the OUTPUT.
+    #
+    # NOTE: with no odom0 and no linear state fused (see imu0_config below),
+    # this filter never estimates translation -- base_link_imu's position stays
+    # at odom's origin forever, and only its ORIENTATION is meaningful. It is a
+    # pitch/roll indicator, not a second robot pose. Stage 2's wheel odometry is
+    # what would make its position real.
+    base_link_output_frame: base_link_imu
+
     imu0: imu/data
     # D435i is a consumer-grade MEMS IMU with no magnetometer and significant
     # gyro drift. imu_filter_madgwick fuses its accelerometer's gravity vector

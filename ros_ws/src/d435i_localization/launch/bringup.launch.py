@@ -206,16 +206,21 @@ def generate_launch_description():
         get_package_share_directory('d435i_localization'), 'config', 'ekf.yaml'
     )
 
-    # ekf.yaml sets publish_tf: true, so this node broadcasts odom -> base_link
-    # -- and husky3's platform already runs its own EKF broadcasting that same
-    # edge. Nothing collides today only because they land on different topics:
-    # the platform's on /husky3/tf, this one on the global /tf (see the tf note
-    # by namespace_arg). Any consumer therefore sees one consistent tree,
-    # whichever topic it subscribes to. Merging the two -- relaying one onto
-    # the other, or adding ('/tf', 'tf') remappings here -- puts two
-    # disagreeing sources on one edge and the robot pose will jitter between
-    # them. A tool needing frames from both trees should bridge the static
-    # transforms only.
+    # ekf.yaml sets publish_tf: true, so this node broadcasts a dynamic tf edge
+    # off odom -- and husky3's platform runs its own EKF broadcasting odom ->
+    # base_link. Two things keep those apart:
+    #
+    #  1. Different topics: the platform's lands on /husky3/tf, this one on the
+    #     global /tf (see the tf note by namespace_arg).
+    #  2. Different CHILD FRAMES: ekf.yaml sets base_link_output_frame to
+    #     base_link_imu, so this filter claims odom -> base_link_imu and the
+    #     platform keeps odom -> base_link outright.
+    #
+    # (2) is what actually makes the trees mergeable -- odom_viz.launch.py
+    # relays this edge onto /husky3/tf so RViz can render both. Do NOT revert
+    # base_link_output_frame while that relay exists: dropping it puts two
+    # disagreeing sources on odom -> base_link and the robot pose will jitter
+    # between them.
     ekf_node = Node(
         package='robot_localization',
         executable='ekf_node',
