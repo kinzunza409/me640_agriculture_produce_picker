@@ -82,5 +82,6 @@ not move the arm or Husky. The provisional camera yaw is zero relative to the
 Kinova base because both devices are mounted approximately pi radians from
 Husky forward; override the launch argument if measurement shows otherwise.
 
-See `HARDWARE_TEST.md` for the exact deployment, movement, recording, stop,
+See `QUICK_HARDWARE_TEST.md` for the time-limited field card. See
+`HARDWARE_TEST.md` for the complete deployment, movement, recording, stop,
 analysis, and cleanup procedure.
