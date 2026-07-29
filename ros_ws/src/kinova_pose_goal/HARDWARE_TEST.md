@@ -28,18 +28,18 @@ scp /tmp/jazzy-real-target-tracking.bundle \
   robot@129.97.71.92:/tmp/
 ```
 
-On the Husky host, keep its existing checkout untouched and create a worktree:
+On the Husky host, keep its existing checkout untouched. Clone the bundle into
+an independent directory; this also avoids permissions on the shared repo's
+`.git/worktrees` directory:
 
 ```bash
-cd /home/robot/projects/me640_agriculture_produce_picker
-git fetch /tmp/jazzy-real-target-tracking.bundle \
-  feature/jazzy-real-target-tracking:feature/jazzy-real-target-tracking
+git clone \
+  --branch feature/jazzy-real-target-tracking \
+  --single-branch \
+  /tmp/jazzy-real-target-tracking.bundle \
+  /home/robot/projects/me640_kinova_hwtest_20260728
 
-git worktree add \
-  /home/robot/projects/me640_kinova_hwtest \
-  feature/jazzy-real-target-tracking
-
-cd /home/robot/projects/me640_kinova_hwtest
+cd /home/robot/projects/me640_kinova_hwtest_20260728
 HUSKY_JAZZY_IMAGE=me640-jazzy-minimal:kinova-hwtest \
 HUSKY_JAZZY_CONTAINER=kinova-hwtest \
 ./scripts/husky_deploy.sh
@@ -84,10 +84,12 @@ timeout 3 bash -c '</dev/tcp/192.168.1.10/10000' \
   || echo KORTEX_PORT_UNREACHABLE
 sudo ss -ntp | grep 192.168.1.10 || echo NO_EXISTING_KINOVA_CONNECTION
 lsusb | grep -E '8086:0b3a|RealSense' || echo D435I_NOT_FOUND
+lsusb -t
 ```
 
 Continue only with a direct `br0` route, reachable port, D435i present, and no
-unexpected Kinova client.
+unexpected Kinova client. The D435i must appear at `5000M` or faster. A `480M`
+device is USB 2 and fails this gate.
 
 ## 4. Terminal 1 — Gen3 driver and MoveIt
 
@@ -122,6 +124,9 @@ This launch is safe at startup: the tracker remains disabled.
 The stabilization controller is not active yet. It becomes active only after
 the explicit `/kinova_pose_tracker/set_enabled` request in Terminal 4 succeeds.
 
+The RealSense log must report USB 3.x. Stop and reconnect the camera with a USB
+3 cable/port if it reports `Device USB type: 2.1` or reduced performance.
+
 ## 6. Terminal 3 — pre-motion gates and recording
 
 ```bash
@@ -130,7 +135,12 @@ timeout 5 ros2 topic echo /camera/camera/imu --once >/dev/null && echo RAW_IMU_O
 timeout 5 ros2 topic echo /imu/data --once >/dev/null && echo ORIENTATION_OK
 timeout 8 ros2 run tf2_ros tf2_echo base_link end_effector_link
 timeout 8 ros2 run tf2_ros tf2_echo base_link stabilized_target_frame
+timeout 8 ros2 topic hz /camera/camera/imu
+timeout 8 ros2 topic hz /imu/data
 ```
+
+Both IMU streams must average at least 50 Hz with a maximum gap below 0.1 s.
+Do not capture or enable while `imu_target_frame` reports stale IMU output.
 
 If the arm is close to singularity, manually place it in a safe posture using
 Kortex Web. A previously successful non-singular posture was approximately:
@@ -145,9 +155,7 @@ Start the bag before capture:
 mkdir -p /project/ros_ws/bags
 BAG=/project/ros_ws/bags/hardware_local_stability_$(date +%Y%m%d_%H%M%S)
 echo "$BAG"
-ros2 bag record -o "$BAG" \
-  /joint_states \
-  /camera/camera/imu \
+timeout --signal=INT 120 ros2 bag record -o "$BAG" \
   /imu/data \
   /tf \
   /tf_static \
@@ -158,7 +166,9 @@ ros2 bag record -o "$BAG" \
   /husky3/platform/odom
 ```
 
-Leave this command running and use Terminal 4 for the next steps.
+This reduced topic set contains everything used by the report. The recorder
+stops cleanly after 120 seconds so a forgotten terminal cannot grow forever.
+Use Terminal 4 for capture and the test immediately after recording starts.
 
 ## 7. Terminal 4 — one capture and explicit enable
 
@@ -184,6 +194,11 @@ The command-type request only selects Servo pose mode, and capture only stores
 the one-shot target. Continuous stabilization starts when `set_enabled` returns
 `pose tracking enabled`; that request unpauses Servo and enables 50 Hz command
 publication.
+
+Capture must return `success=True`, target echo must show one valid
+`PoseStamped`, and enable must return `pose tracking enabled`. Do not proceed if
+any gate fails. In particular, `no valid pose target has been received` means
+tracking remains disabled and no arm command is being published.
 
 Required before driving: every service succeeds, Servo status is code 0, the
 command rate is 40–60 Hz, and the arm does not jump.

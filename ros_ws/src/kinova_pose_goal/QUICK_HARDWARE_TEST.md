@@ -36,19 +36,17 @@ scp /tmp/jazzy-real-target-tracking.bundle \
 "
 ```
 
-SSH 进入 Husky3 后执行：
+SSH 进入 Husky3 后执行。使用独立 clone，避免现有共享仓库的 `.git/worktrees`
+权限问题：
 
 ```bash
-cd /home/robot/projects/me640_agriculture_produce_picker
+git clone \
+  --branch feature/jazzy-real-target-tracking \
+  --single-branch \
+  /tmp/jazzy-real-target-tracking.bundle \
+  /home/robot/projects/me640_kinova_hwtest_20260728
 
-git fetch /tmp/jazzy-real-target-tracking.bundle \
-  feature/jazzy-real-target-tracking:feature/jazzy-real-target-tracking
-
-git worktree add \
-  /home/robot/projects/me640_kinova_hwtest \
-  feature/jazzy-real-target-tracking
-
-cd /home/robot/projects/me640_kinova_hwtest
+cd /home/robot/projects/me640_kinova_hwtest_20260728
 HUSKY_JAZZY_IMAGE=me640-jazzy-minimal:kinova-hwtest \
 HUSKY_JAZZY_CONTAINER=kinova-hwtest \
 ./scripts/husky_deploy.sh
@@ -100,6 +98,7 @@ timeout 3 bash -c '</dev/tcp/192.168.1.10/10000' \
   && echo KORTEX_PORT_REACHABLE \
   || echo KORTEX_PORT_UNREACHABLE
 lsusb | grep -E '8086:0b3a|RealSense' || echo D435I_NOT_FOUND
+lsusb -t
 sudo ss -ntp | grep 192.168.1.10 || echo NO_EXISTING_KINOVA_CONNECTION
 ```
 
@@ -108,6 +107,7 @@ sudo ss -ntp | grep 192.168.1.10 || echo NO_EXISTING_KINOVA_CONNECTION
 - 路由通过 `br0` 直接连接 Gen3；
 - 输出 `KORTEX_PORT_REACHABLE`；
 - 能看到 D435i；
+- D435i 位于 USB 3 总线并显示 `5000M` 或更高；`480M` 是 USB 2，禁止继续；
 - 没有其他人正在连接或控制 Gen3。
 
 不要删除 Husky3 上持久使用的 `192.168.1.100/24` 地址。
@@ -141,25 +141,43 @@ ros2 launch kinova_pose_goal hardware_local_stability.launch.py \
 
 本步骤只是启动所需节点和数据链路，末端稳定尚未启用。
 
-## 6. 终端 3：四个必要信号和录包
+观察 RealSense 启动日志。必须显示 USB 3.x；如果出现：
+
+```text
+Device USB type: 2.1
+Reduced performance is expected
+```
+
+立即停止本终端，将 D435i 改接 Husky 的 USB 3 端口并使用 USB 3 数据线。当前
+Husky 的 USB 3 root hub 显示为 `Bus 002 ... 10000M`；D435i 应出现在该高速
+总线，而不是 `Bus 001 ... 480M`。
+
+## 6. 终端 3：数据质量门槛和限时录包
 
 ```bash
 timeout 5 ros2 topic echo /joint_states --once >/dev/null && echo JOINTS_OK
 timeout 5 ros2 topic echo /camera/camera/imu --once >/dev/null && echo RAW_IMU_OK
 timeout 5 ros2 topic echo /imu/data --once >/dev/null && echo ORIENTATION_OK
 timeout 8 ros2 run tf2_ros tf2_echo base_link stabilized_target_frame
+timeout 8 ros2 topic hz /camera/camera/imu
+timeout 8 ros2 topic hz /imu/data
 ```
 
-四项都有有效输出后立即开始录包：
+必须同时满足：
+
+- raw 和 fused IMU 平均频率至少 50 Hz；
+- `max` 间隔小于 0.1 s；
+- Terminal 2 不持续出现 `No accepted IMU output`；
+- TF 有输出且 Husky 静止时保持稳定。
+
+不满足时禁止 capture/enable。修复后才开始 60 秒自动停止的精简录包：
 
 ```bash
 mkdir -p /project/ros_ws/bags
 BAG=/project/ros_ws/bags/quick_stability_$(date +%Y%m%d_%H%M%S)
 echo "$BAG"
 
-ros2 bag record -o "$BAG" \
-  /joint_states \
-  /camera/camera/imu \
+timeout --signal=INT 60 ros2 bag record -o "$BAG" \
   /imu/data \
   /tf \
   /tf_static \
@@ -170,6 +188,10 @@ ros2 bag record -o "$BAG" \
   /husky3/platform/odom
 ```
 
+精简包不录 raw IMU 和 `/joint_states`；分析脚本使用 fused IMU、TF、target、
+Servo 命令/状态和 odometry。即使忘记 Ctrl-C，也会在 60 秒后用 SIGINT 正常
+生成 metadata 并停止。
+
 ## 7. 终端 4：捕获一次目标并启用
 
 ```bash
@@ -178,6 +200,10 @@ ros2 service call /servo_node/switch_command_type \
 
 ros2 service call /imu_target_frame/capture_current_target \
   std_srvs/srv/Trigger '{}'
+
+timeout 3 ros2 topic echo /kinova/target_pose --once \
+  --qos-reliability reliable \
+  --qos-durability transient_local
 
 ros2 service call /kinova_pose_tracker/set_enabled \
   std_srvs/srv/SetBool '{data: true}'
@@ -194,6 +220,16 @@ timeout 5 ros2 topic hz /servo_node/pose_target_cmds
    `pose tracking enabled` 时，才解除 Servo pause，并开始以 50 Hz 更新末端目标。
 
 因此，**末端稳定从第三条服务成功返回时正式启动**。
+
+强制门槛：
+
+- capture 必须返回 `success=True`；
+- target echo 必须显示一个有效 `PoseStamped`；
+- enable 必须返回 `success=True, message='pose tracking enabled'`。
+
+任何一步失败都不得继续倾斜或行驶。特别是
+`cannot enable pose tracking: no valid pose target has been received` 表示 capture
+没有完成，tracker 仍然关闭。
 
 只有 Servo 为 `code: 0`、指令约 40–60 Hz、机械臂没有跳动时才能继续。
 如果出现 `code: 2`、奇异点、碰撞、明显振荡或红灯，立即执行第 11 节。
@@ -356,3 +392,20 @@ ip -4 addr show br0
 
 预期没有测试容器、没有 Gen3 TCP 连接，并且 `br0` 仍保留持久地址
 `192.168.1.100/24`。
+
+## 13. 2026-07-29 现场故障记录
+
+第一次静态抬车没有产生机械臂运动，原因已经由实时 graph 和日志确认：
+
+- D435i 枚举为 USB 2.1/480M；raw/fused IMU 只有约 16 Hz，并周期性出现约
+  1 s 间断；
+- `imu_target_frame` 因此持续报告 0.25–0.35 s stale；
+- `stabilized_target_frame` 确实响应到了约 2.5 度 roll，说明计算方向有效；
+- capture 没有成功执行，`/kinova/target_pose` 没有消息；
+- enable 被节点安全拒绝，日志为
+  `cannot enable pose tracking: no valid pose target has been received`；
+- tracker 和 controller 都没有输出，因此 Gen3 不动是正确的安全行为；
+- 诊断 bag 已正常关闭，约 244 MB，只能证明 IMU/TF 响应，不能作为机械臂
+  补偿通过证据。
+
+下一次只在 USB 3、IMU 连续、capture/target/enable 三个门槛全部通过后进行倾斜。
