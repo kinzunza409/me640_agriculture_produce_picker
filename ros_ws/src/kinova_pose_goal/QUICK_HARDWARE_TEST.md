@@ -1,7 +1,10 @@
 # Husky3 + Gen3 快速 rough-terrain 实测卡
 
-目标是在有限使用时间内验证：Husky3 低速驶过低矮障碍时，车体产生
-roll/pitch，而 `end_effector_link` 通过 Gen3 反向调整，明显比车体稳定。
+目标是在有限使用时间内验证：Husky3 产生 roll/pitch 时，
+`end_effector_link` 通过 Gen3 反向调整，明显比车体稳定。
+
+如果当天没有时间布置完整路线，完成第 8 节的静态单侧倾斜测试即可获得第一组
+真实硬件证据。第 9–10 节的平地和 rough-terrain 行驶测试可在时间允许时继续。
 
 这是一份快速现场流程。完整记录和量化验收仍以 `HARDWARE_TEST.md` 为准。
 
@@ -182,9 +185,71 @@ timeout 5 ros2 topic hz /servo_node/pose_target_cmds
 ```
 
 只有 Servo 为 `code: 0`、指令约 40–60 Hz、机械臂没有跳动时才能继续。
-如果出现 `code: 2`、奇异点、碰撞、明显振荡或红灯，立即执行第 10 节。
+如果出现 `code: 2`、奇异点、碰撞、明显振荡或红灯，立即执行第 11 节。
 
-## 8. 平地快速门槛：4 cm（约 10 秒）
+## 8. 当天首选：静态单侧倾斜（约 10–15 分钟）
+
+这个测试不发送 Husky 底盘运动命令。它验证真实链路：
+
+```text
+D435i IMU -> roll/pitch -> stabilized_target_frame
+-> one-shot PoseStamped -> MoveIt Servo -> Gen3
+```
+
+### 安全布置
+
+- 不要使用 Home 姿态；此前 Home 附近触发过 Servo 奇异点保护。
+- 使用 Kortex Web 把 Gen3 放到关节弯曲、居中、远离自碰撞的姿态。
+- 一人始终守着物理急停。
+- 不要在机械臂运行时用手持续托举 Husky。
+- 使用固定的 10–20 mm 低矮楔块、橡胶垫或刚性垫块；不要使用空心纸箱。
+- 给其余轮子放置轮挡，避免车体滑动。
+- 第一次只产生约 2–3 度倾斜，最多先不要超过 5 度。
+- 在末端贴水平胶带或放置轻质空平板用于录像，不要放液体或重物。
+
+### 操作
+
+第 7 节已经在水平状态捕获目标并启用 tracker。确认 Servo 为 `code: 0` 后：
+
+1. 水平保持并录像 5 秒。
+2. 非常缓慢地让单侧车轮进入低矮楔块，不发送底盘速度命令。
+3. 倾斜状态保持 5–10 秒。
+4. 观察 Gen3 是否进行方向相反、连续而平滑的调整。
+5. 缓慢恢复水平，再保持 5 秒。
+6. 第一次完全稳定时，才考虑从另一侧重复一次。
+
+另开终端持续观察状态：
+
+```bash
+ros2 topic echo /servo_node/status
+```
+
+静态倾斜测试通过应满足：
+
+- 车体有清楚可见的 2–5 度 roll/pitch；
+- Gen3 连续反向补偿，末端明显比车体水平；
+- 恢复水平后，机械臂平滑回到初始状态；
+- Servo 状态始终为 `code: 0`；
+- 没有跳变、振荡、碰撞、红灯或楔块滑动；
+- 视频、rosbag 和目标捕获记录均保存成功。
+
+这个测试主要验证 roll/pitch 稳定。抬高一侧也会改变 `base_link` 原点高度；
+当前默认不启用 IMU-only heave，因此末端可能随车体整体升高少量，不要求世界坐标
+下的位置完全不动。
+
+如果今天没有剩余使用时间，完成本节后直接执行第 11–12 节停止、分析和离场。
+
+静态测试报告可使用：
+
+```bash
+ros2 run kinova_pose_goal hardware_stability_report \
+  "$BAG" \
+  --expected-travel 0.0 \
+  --travel-tolerance 0.1 \
+  --output "${BAG}_static_tilt_report.json"
+```
+
+## 9. 可选平地快速门槛：4 cm（约 10 秒）
 
 ```bash
 ros2 run husky_hardware_tests straight_drive_test --ros-args \
@@ -197,7 +262,7 @@ ros2 run husky_hardware_tests straight_drive_test --ros-args \
 机械臂和底盘均平滑、Servo 仍为 `code: 0` 后直接进入障碍测试，不增加其他
 前置运动。
 
-## 9. 快速障碍演示：0.4–0.6 m
+## 10. 可选快速障碍演示：0.4–0.6 m
 
 先确认车辆正对障碍、急停人员就位、录像已开始。以 0.02 m/s 行驶 25 秒：
 
@@ -227,7 +292,7 @@ ros2 run husky_hardware_tests straight_drive_test --ros-args \
   -p duration:=50.0
 ```
 
-## 10. 立即停止顺序
+## 11. 立即停止顺序
 
 异常时优先按物理急停。正常结束时：
 
@@ -248,7 +313,7 @@ timeout 1 ros2 topic pub -r 20 /husky3/cmd_vel \
   "{header: {frame_id: 'base_link'}, twist: {linear: {x: 0.0}, angular: {z: 0.0}}}"
 ```
 
-## 11. 快速结果判断和离场
+## 12. 快速结果判断和离场
 
 停止录包后：
 
