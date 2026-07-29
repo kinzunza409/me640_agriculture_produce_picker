@@ -22,7 +22,7 @@ robot's tree and RViz listens there. Two relays run:
   * imu_pose_relay -- global /tf -> /husky3/tf, DYNAMIC, carrying exactly one
     edge: odom -> base_link_imu, the D435i EKF's attitude estimate.
 
-The dynamic relay is only safe because ekf.yaml sets `base_link_output_frame:
+The dynamic relay is only safe because ekf.yaml sets `base_link_frame_output:
 base_link_imu`, so the D435i EKF no longer claims odom -> base_link. The
 platform EKF keeps that edge to itself and continues to drive the robot model's
 pose; nothing is merged onto a shared edge. The allowlist below enforces that

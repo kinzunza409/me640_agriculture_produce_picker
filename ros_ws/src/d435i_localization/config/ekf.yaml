@@ -23,14 +23,22 @@ ekf_filter_node:
     # filter transforms INCOMING sensor data into, and imu/data only reaches it
     # via the static chain camera_imu_optical_frame -> ... -> base_link. Point
     # base_link_frame at base_link_imu and that lookup fails, silently dropping
-    # every IMU message. base_link_output_frame only renames the OUTPUT.
+    # every IMU message. base_link_frame_output only renames the OUTPUT.
+    #
+    # MIND THE PARAMETER NAME: it is `base_link_frame_output`, NOT
+    # `base_link_output_frame` -- robot_localization's C++ member is called
+    # base_link_output_frame_id_, so the obvious guess is wrong and the two
+    # words are transposed in the ROS parameter. Getting it wrong fails
+    # SILENTLY: the node ignores the unknown key, keeps publishing
+    # odom -> base_link, and starts fighting the platform EKF. Verified against
+    # `ros2 param list` on a live jazzy ekf_node (2026-07-29).
     #
     # NOTE: with no odom0 and no linear state fused (see imu0_config below),
     # this filter never estimates translation -- base_link_imu's position stays
     # at odom's origin forever, and only its ORIENTATION is meaningful. It is a
     # pitch/roll indicator, not a second robot pose. Stage 2's wheel odometry is
     # what would make its position real.
-    base_link_output_frame: base_link_imu
+    base_link_frame_output: base_link_imu
 
     imu0: imu/data
     # D435i is a consumer-grade MEMS IMU with no magnetometer and significant

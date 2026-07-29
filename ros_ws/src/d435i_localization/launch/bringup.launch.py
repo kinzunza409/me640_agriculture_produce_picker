@@ -212,13 +212,13 @@ def generate_launch_description():
     #
     #  1. Different topics: the platform's lands on /husky3/tf, this one on the
     #     global /tf (see the tf note by namespace_arg).
-    #  2. Different CHILD FRAMES: ekf.yaml sets base_link_output_frame to
+    #  2. Different CHILD FRAMES: ekf.yaml sets base_link_frame_output to
     #     base_link_imu, so this filter claims odom -> base_link_imu and the
     #     platform keeps odom -> base_link outright.
     #
     # (2) is what actually makes the trees mergeable -- odom_viz.launch.py
     # relays this edge onto /husky3/tf so RViz can render both. Do NOT revert
-    # base_link_output_frame while that relay exists: dropping it puts two
+    # base_link_frame_output while that relay exists: dropping it puts two
     # disagreeing sources on odom -> base_link and the robot pose will jitter
     # between them.
     ekf_node = Node(

@@ -3,8 +3,9 @@
 - **Date:** 2026-07-29
 - **Branch:** `fix/imu-estimation`
 - **Written from:** laptop `linux-gpu` container — **no robot access**.
-- **Status:** Issue 2 patched but **UNVALIDATED**. Issue 1 still blocked, but with
-  one new offline finding that may explain it outright (see §3).
+- **Status:** Issue 2 patched and **FUNCTIONALLY VALIDATED on the laptop** against a
+  synthetic IMU (see §1a). What remains unproven is only whether the *real* D435i
+  chain produces pitch. Issue 1 still blocked, plus a new offline finding (§3).
 
 ---
 
@@ -14,7 +15,7 @@ Implemented **Option B** from the previous handoff (distinct child frame), not O
 
 | File | Change |
 |---|---|
-| `config/ekf.yaml` | added `base_link_output_frame: base_link_imu` |
+| `config/ekf.yaml` | added `base_link_frame_output: base_link_imu` |
 | `d435i_localization/tf_relay.py` | **new**, replaces `tf_static_relay.py`; adds dynamic-tf mode + frame allowlist |
 | `d435i_localization/tf_static_relay.py` | **deleted** (superseded) |
 | `setup.py` | entry point `tf_static_relay` → `tf_relay` |
@@ -59,13 +60,64 @@ base_link and base_link_imu 0.5 m / r=0.02 (same size on purpose — they are me
 be compared), target_frame 0.4 m / r=0.015. The old 1.0 m / r=0.05 odom triad swamped
 the robot model.
 
+### ⚠️ THE PARAMETER NAME IS A TRAP
+
+It is **`base_link_frame_output`**, NOT `base_link_output_frame`.
+
+robot_localization's own C++ member is called `base_link_output_frame_id_` and
+`ros_filter.hpp:591-597` documents it under that name, so the obvious guess is
+wrong — the two words are transposed in the actual ROS parameter.
+
+**Getting it wrong fails completely silently.** rclcpp does not warn about unknown
+keys in a params file; the node just ignores it, keeps publishing
+`odom -> base_link`, and starts fighting the platform EKF. This was hit for real
+while writing this patch: the first attempt used `base_link_output_frame`, the
+build succeeded, the node started clean with zero warnings, and
+`/odometry/filtered` still came back with `child_frame_id: base_link`.
+
+Diagnosis that actually works — ask the live node, since a wrong name shows up as
+"Parameter not set" while a right one echoes the value:
+
+```bash
+ros2 param get /ekf_filter_node base_link_frame_output   # expect: base_link_imu
+ros2 param list /ekf_filter_node | grep base_link        # ground truth
+```
+
+One extra constraint, from the validation string embedded in `librl_lib.so`:
+*"If using a base_link_frame_output values, it must not match the map_frame or
+odom_frame."* `base_link_imu` vs `odom` is fine.
+
+### 1a. Validation actually performed (laptop, linux-gpu)
+
+The viz half of this patch runs on the laptop, so it was built and tested here
+rather than handed over unproven. An `ekf_node` was run on an **isolated graph**
+(`ROS_DOMAIN_ID` 43-46, `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, discovery-server
+vars unset) so nothing could touch husky3, fed by a synthetic `/imu/data` holding a
+constant **0.30 rad (17.19°) nose-up pitch**.
+
+| Check | Result |
+|---|---|
+| `base_link_frame_output` as the node sees it | `base_link_imu` ✅ |
+| `/odometry/filtered` `child_frame_id` | `base_link_imu` ✅ |
+| tf `odom -> base_link_imu` rotation | RPY `[0.000, 0.300, 0.000]` — exact ✅ |
+| tf `odom -> base_link_imu` translation | `[0.000, 0.000, 0.000]` ✅ (confirms the no-translation claim above) |
+| old edge `odom -> base_link` | gone — "frame does not exist" ✅ |
+| `tf_relay` dynamic mode | `/tf` → `/husky3/tf` delivered ✅ |
+| `tf_relay` allowlist | source carried `odom->base_link`, `odom->base_link_imu`, `base_link->camera_link`, `odom->target_frame`; **only `odom->base_link_imu` was relayed** ✅ |
+| `tf_relay` latched mode (regression) | 3 separate latched inputs accumulated into ONE message for a late-joining subscriber, `top_plate_link` excluded ✅ |
+
+Not covered by any of this: whether the real D435i + madgwick chain actually
+produces pitch on the robot. That is still §5.3's job.
+
 ### Fail-safe note
 
 `imu_pose_relay` uses an **allowlist** (`include_child_frames: ['base_link_imu']`),
-not a denylist. If `base_link_output_frame` turns out not to take effect, the EKF
-keeps publishing `odom -> base_link` on the global `/tf` and the relay simply drops
-it. Symptom would be a **missing** `base_link_imu` axis — never a tug-of-war on the
-platform's `odom -> base_link`. Failure is visible and harmless.
+not a denylist. If `base_link_frame_output` ever stops taking effect — a typo, a
+version change — the EKF keeps publishing `odom -> base_link` on the global `/tf`
+and the relay simply drops it. Symptom would be a **missing** `base_link_imu` axis,
+never a tug-of-war on the platform's `odom -> base_link`. Failure is visible and
+harmless. This is not theoretical: the allowlist was tested against exactly that
+regression (§1a, last-but-one row) and held.
 
 ---
 
@@ -78,8 +130,15 @@ The executable was renamed, so a stale `install/` now fails **loudly**
 cd /project/ros_ws && colcon build --symlink-install --packages-select d435i_localization
 ```
 
-Run this **in both containers** — the robot's and the laptop's. See §3 for why this
-is not optional.
+**The laptop's `linux-gpu` container was already rebuilt and tested as part of this
+work** (§1a) — its `install/` is current as of 2026-07-29, and the stale
+`tf_static_relay` executable left behind by the rename was deleted.
+
+**The robot's `jazzy-minimal` container has NOT been touched and is still unbuilt.**
+`ekf.yaml` and `bringup.launch.py` are the two changed files that run there, and
+`ekf.yaml` is the one carrying the whole fix — without a rebuild on husky3, the
+D435i EKF keeps publishing `odom -> base_link` and nothing improves. See §3 for why
+`git pull` alone is not enough.
 
 ---
 
@@ -163,7 +222,11 @@ ros2 topic hz  /camera/camera/imu     # still never positively captured
 | Laptop's `install/` is stale vs `src/` | **VERIFIED** (diff, §3) |
 | `husky_deploy.sh` never rebuilds `/project/ros_ws` | **VERIFIED** (script + README:399) |
 | New code is syntactically valid, YAML parses, no dangling refs | **VERIFIED** (checked offline) |
-| `base_link_output_frame` is honoured by robot_localization on Jazzy | **UNVERIFIED** — fails safe (§1), check via §5.1 |
-| The patch actually makes pitch visible in RViz | **UNVERIFIED** — needs robot |
+| Param is `base_link_frame_output`, not `base_link_output_frame` | **VERIFIED** — live `ros2 param list` (§1a) |
+| `base_link_frame_output` is honoured on Jazzy, tf + odom msg both | **VERIFIED** — live test (§1a) |
+| D435i EKF publishes real pitch and zero translation | **VERIFIED** — live, synthetic IMU (§1a) |
+| `tf_relay` dynamic mode, allowlist and latched accumulation work | **VERIFIED** — live (§1a) |
+| The real D435i/madgwick chain produces pitch at all | **UNVERIFIED** — needs robot, §5.3 |
+| End-to-end pitch visible in RViz against the live robot | **UNVERIFIED** — needs robot |
 | husky3's `install/` is stale too | **UNKNOWN** — laptop-only evidence |
 | Anything about Issue 1's root cause | **UNCHANGED / BLOCKED** |

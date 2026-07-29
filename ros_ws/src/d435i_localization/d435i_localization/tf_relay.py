@@ -24,7 +24,7 @@ THE RULE FOR DYNAMIC RELAYING: never let two publishers end up on one edge.
 The platform EKF and bringup's D435i EKF would both claim odom -> base_link,
 and merging those would leave them fighting over the robot's pose. Dynamic
 relaying is only safe once the two sides publish DISJOINT child frames -- which
-is why ekf.yaml sets `base_link_output_frame: base_link_imu`. Use
+is why ekf.yaml sets `base_link_frame_output: base_link_imu`. Use
 `include_child_frames` as an allowlist to enforce that at the relay too, rather
 than trusting the upstream topic to only ever carry what you expect.
 """
