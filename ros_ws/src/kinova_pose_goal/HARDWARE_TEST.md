@@ -9,7 +9,8 @@ PoseStamped is captured and published once.
 
 - clear the test lane and keep one operator at the physical e-stop;
 - arm green, no red fault, and no person inside arm reach;
-- use a manually selected non-singular posture; do not auto-home;
+- Home may be used if it completes normally, the arm remains green, and Servo
+  reports code 0; otherwise select a collision-free posture manually;
 - stop immediately on oscillation, collision warning, Servo code 2, TF/IMU
   loss, red arm state, or unexpected base motion;
 - the commands below never change the Gen3 IP;
@@ -118,6 +119,9 @@ ros2 launch kinova_pose_goal hardware_local_stability.launch.py \
 
 This launch is safe at startup: the tracker remains disabled.
 
+The stabilization controller is not active yet. It becomes active only after
+the explicit `/kinova_pose_tracker/set_enabled` request in Terminal 4 succeeds.
+
 ## 6. Terminal 3 — pre-motion gates and recording
 
 ```bash
@@ -175,6 +179,11 @@ ros2 service call /kinova_pose_tracker/set_enabled \
 timeout 5 ros2 topic echo /servo_node/status --once
 timeout 5 ros2 topic hz /servo_node/pose_target_cmds
 ```
+
+The command-type request only selects Servo pose mode, and capture only stores
+the one-shot target. Continuous stabilization starts when `set_enabled` returns
+`pose tracking enabled`; that request unpauses Servo and enables 50 Hz command
+publication.
 
 Required before driving: every service succeeds, Servo status is code 0, the
 command rate is 40–60 Hz, and the arm does not jump.

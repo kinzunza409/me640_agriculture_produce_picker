@@ -19,8 +19,8 @@
   温和的 roll/pitch。
 - 障碍段约 0.4–0.6 m，前后各保留至少 0.3 m 平地。
 - 清空机械臂和车体周围，确认没有线缆可能被轮胎或关节拉扯。
-- Gen3 保持绿灯，并用 Kortex Web 手动放到远离奇异点和自碰撞的姿态。
-  不要把机械臂完全伸直，也不要自动执行 Home。
+- Gen3 保持绿灯。可以使用已经确认能够正常完成的 Home，也可以用 Kortex Web
+  选择远离奇异点和自碰撞的弯曲姿态。姿态完成后再次确认机械臂为绿灯。
 
 建议同时拍摄包含 Husky 车体、障碍和 Gen3 末端的侧前方视频。在末端固定
 轻质平板或贴明显的水平标记，可以让补偿效果更容易看出，但不要放液体。
@@ -139,6 +139,8 @@ ros2 launch kinova_pose_goal hardware_local_stability.launch.py \
 
 此时 tracker 默认关闭，不会主动移动机械臂。
 
+本步骤只是启动所需节点和数据链路，末端稳定尚未启用。
+
 ## 6. 终端 3：四个必要信号和录包
 
 ```bash
@@ -184,6 +186,15 @@ timeout 5 ros2 topic echo /servo_node/status --once
 timeout 5 ros2 topic hz /servo_node/pose_target_cmds
 ```
 
+三条控制命令的作用分别是：
+
+1. `switch_command_type` 只让 MoveIt Servo 接受绝对 Pose 指令，不启动运动；
+2. `capture_current_target` 只捕获并发布一次当前末端目标，不启动运动；
+3. `/kinova_pose_tracker/set_enabled {data: true}` 成功返回
+   `pose tracking enabled` 时，才解除 Servo pause，并开始以 50 Hz 更新末端目标。
+
+因此，**末端稳定从第三条服务成功返回时正式启动**。
+
 只有 Servo 为 `code: 0`、指令约 40–60 Hz、机械臂没有跳动时才能继续。
 如果出现 `code: 2`、奇异点、碰撞、明显振荡或红灯，立即执行第 11 节。
 
@@ -198,8 +209,9 @@ D435i IMU -> roll/pitch -> stabilized_target_frame
 
 ### 安全布置
 
-- 不要使用 Home 姿态；此前 Home 附近触发过 Servo 奇异点保护。
-- 使用 Kortex Web 把 Gen3 放到关节弯曲、居中、远离自碰撞的姿态。
+- Home 可以用于测试，前提是 Home 动作正常完成、机械臂保持绿灯，并且启用后
+  Servo 返回 `code: 0`。如果 Home 不适合当前场地，再使用 Kortex Web 选择
+  关节弯曲、居中、远离自碰撞的姿态。
 - 一人始终守着物理急停。
 - 不要在机械臂运行时用手持续托举 Husky。
 - 使用固定的 10–20 mm 低矮楔块、橡胶垫或刚性垫块；不要使用空心纸箱。
