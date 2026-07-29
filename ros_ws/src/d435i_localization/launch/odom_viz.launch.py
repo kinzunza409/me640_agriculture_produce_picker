@@ -54,6 +54,13 @@ def generate_launch_description():
     # Copies the global static transforms into the robot's tree so a single RViz
     # TF listener sees target_frame and the robot model together. The output
     # topic is relative, so PushRosNamespace resolves it to <namespace>/tf_static.
+    #
+    # top_plate_link is excluded: bringup.launch.py now hardcodes its own
+    # base_link -> top_plate_link static transform (to reparent camera_link),
+    # and husky3's own robot_state_publisher already publishes that same edge
+    # natively on this tree. Relaying bringup's copy on top would put two
+    # authorities on one edge -- exactly what this file's docstring already
+    # avoids for odom -> base_link.
     tf_static_relay = Node(
         package='d435i_localization',
         executable='tf_static_relay',
@@ -61,6 +68,7 @@ def generate_launch_description():
         parameters=[{
             'input_topic': LaunchConfiguration('static_tf_source'),
             'output_topic': 'tf_static',
+            'exclude_child_frames': ['top_plate_link'],
         }],
         output='screen',
     )

@@ -30,6 +30,7 @@ setup(
     entry_points={
         'console_scripts': [
             'tf_static_relay = d435i_localization.tf_static_relay:main',
+            'reset_platform_odom = d435i_localization.reset_platform_odom:main',
         ],
     },
 )

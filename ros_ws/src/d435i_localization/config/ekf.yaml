@@ -14,14 +14,17 @@ ekf_filter_node:
 
     imu0: imu/data
     # D435i is a consumer-grade MEMS IMU with no magnetometer and significant
-    # gyro drift, so its absolute orientation (roll/pitch/yaw) is NOT trusted.
-    # Linear acceleration is also disabled for now: with no odom0 to bound
-    # double-integration drift, fusing it made /odometry/filtered's position
-    # run away to hundreds of meters within seconds even at rest (observed
-    # during Stage 1 sanity testing). Revisit once Stage 2 wheel odometry
-    # can correct that drift. Only angular velocity (yaw rate, etc.) is fused.
+    # gyro drift. imu_filter_madgwick fuses its accelerometer's gravity vector
+    # into imu/data's orientation, giving a drift-free absolute roll/pitch, so
+    # those two are now trusted. Yaw has no magnetometer to reference - it's
+    # still just gyro-integrated under the hood, so trusting it would be
+    # circular; yaw stays rate-only. Linear acceleration is also disabled for
+    # now: with no odom0 to bound double-integration drift, fusing it made
+    # /odometry/filtered's position run away to hundreds of meters within
+    # seconds even at rest (observed during Stage 1 sanity testing). Revisit
+    # once Stage 2 wheel odometry can correct that drift.
     imu0_config: [false, false, false,   # x,  y,  z    (position)
-                  false, false, false,   # roll, pitch, yaw (absolute orientation - NOT trusted)
+                  true,  true,  false,   # roll, pitch, yaw (absolute orientation - roll/pitch trusted via madgwick's gravity fusion, yaw still not — no magnetometer)
                   false, false, false,   # vx, vy, vz   (linear velocity)
                   true,  true,  true,    # roll, pitch, yaw velocity (angular velocity - trusted)
                   false, false, false]   # ax, ay, az   (linear acceleration - disabled for now, see above)
