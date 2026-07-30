@@ -2,10 +2,15 @@ kinova_pose_tracker:
   ros__parameters:
     target_topic: /kinova/target_pose
     pose_command_topic: /servo_node/pose_target_cmds
+    preview_topic: /kinova/pose_tracking_preview
     joint_state_topic: /joint_states
     servo_status_topic: /servo_node/status
     servo_pause_service: /servo_node/pause_servo
+    # MoveIt's base_link is the Gen3 root. Kyle's EKF uses a separate Husky
+    # frame so the two systems never publish competing parents for base_link.
     planning_frame: base_link
+    motion_reference_frame: kinova_mount_frame
+    capture_target_frame: target_frame
     # The installed Jazzy Kortex SRDF defines the manipulator chain tip as
     # end_effector_link. Pose commands must target that same link; converting
     # them to bracelet_link creates an immediate fixed-tool pose error.
@@ -15,6 +20,15 @@ kinova_pose_tracker:
     tf_timeout: 0.2
     max_translation_jump: 0.02
     max_rotation_jump: 0.05
+    # Restore the field-tested stabilization bandwidth. Kyle's Stage-2 EKF is
+    # a 30 Hz fused pose, so a 0.06 s filter made Servo chase its stepwise
+    # wheel/IMU corrections. The rate limits reject sudden estimator motion;
+    # the deadband still republishes a continuous 50 Hz keepalive pose.
+    transform_filter_time_constant: 0.20
+    max_filtered_translation_rate: 0.12
+    max_filtered_rotation_rate: 0.8
+    command_position_deadband: 0.003
+    command_rotation_deadband: 0.007
     valid_samples_to_recover: 5
     joint_state_timeout: 0.5
     servo_status_timeout: 0.5

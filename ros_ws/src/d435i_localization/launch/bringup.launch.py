@@ -3,6 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node, PushRosNamespace
@@ -27,20 +28,38 @@ def generate_launch_description():
                     'not apply to /tf or /tf_static',
     )
 
-    # Measured base_link -> camera_link mount offset: 11 in (0.2794 m) behind
-    # base_link, 1 in (0.0254 m) above it, laterally centred, mounted level,
-    # lens pointing at the rear of the robot (yaw = pi).
+    # Husky A200's base_link -> top_plate_link offset: x=0, y=0, z=0.245 m,
+    # identity rotation. Confirmed via the Clearpath a200_gen3 Gazebo sim
+    # (tf2_echo base_link top_plate_link) rather than measured on husky3 --
+    # it's a fixed platform spec (sum of three identity-rotation hops:
+    # base_link->default_mount 0.224 + ->top_plate_user_rail_link 0 +
+    # ->top_plate_link 0.021), not something that varies per-robot.
+    top_plate_x_arg = DeclareLaunchArgument('top_plate_x', default_value='0.0')
+    top_plate_y_arg = DeclareLaunchArgument('top_plate_y', default_value='0.0')
+    top_plate_z_arg = DeclareLaunchArgument('top_plate_z', default_value='0.245')
+    top_plate_roll_arg = DeclareLaunchArgument('top_plate_roll', default_value='0.0')
+    top_plate_pitch_arg = DeclareLaunchArgument('top_plate_pitch', default_value='0.0')
+    top_plate_yaw_arg = DeclareLaunchArgument('top_plate_yaw', default_value='0.0')
+
+    # Measured top_plate_link -> camera_link mount offset: 11 in (0.2794 m)
+    # in front of top_plate_link's origin, 1 in (0.0254 m) above the plate
+    # surface (mounted on top of the plate, not the plate's own origin
+    # height), laterally centred, mounted level, lens pointing at the front
+    # of the robot (yaw = 0). Measured directly against top_plate_link, not
+    # derived from the old base_link-relative offset -- this camera sits
+    # well above base_link -> top_plate_link's 0.245 m rise, not below it.
     #
-    # The yaw = pi only flips the gyro's x/y axes; z (yaw rate) passes through
-    # unchanged, so rear-facing costs the EKF nothing. Pitch is the dangerous
-    # one -- it leaks pitch rate into yaw rate at sin(pitch), and the D435i is
-    # the only gyro on this robot, so nothing would correct it. Confirmed 0.
-    camera_x_arg = DeclareLaunchArgument('camera_x', default_value='-0.2794')
+    # Front-facing mount (yaw = 0): the D435i's gyro x/y axes line up
+    # directly with base_link's, no flip needed. Pitch is still the
+    # dangerous axis -- it leaks pitch rate into yaw rate at sin(pitch), and
+    # the D435i is the only gyro on this robot, so nothing would correct it.
+    # Confirmed 0.
+    camera_x_arg = DeclareLaunchArgument('camera_x', default_value='0.2794')
     camera_y_arg = DeclareLaunchArgument('camera_y', default_value='0.0')
     camera_z_arg = DeclareLaunchArgument('camera_z', default_value='0.0254')
     camera_roll_arg = DeclareLaunchArgument('camera_roll', default_value='0.0')
     camera_pitch_arg = DeclareLaunchArgument('camera_pitch', default_value='0.0')
-    camera_yaw_arg = DeclareLaunchArgument('camera_yaw', default_value='3.14159265358979')
+    camera_yaw_arg = DeclareLaunchArgument('camera_yaw', default_value='0.0')
 
     # Fixed goal pose parented to odom, so it holds still while the robot
     # drives. Default is 0.5 m to the robot's right at boot (-Y is right under
@@ -65,6 +84,39 @@ def generate_launch_description():
     target_roll_arg = DeclareLaunchArgument('target_roll', default_value='0.0')
     target_pitch_arg = DeclareLaunchArgument('target_pitch', default_value='0.0')
     target_yaw_arg = DeclareLaunchArgument('target_yaw', default_value='0.0')
+
+    # husky3's platform EKF (separate from ekf_node below) runs persistently
+    # across many bringup.launch.py relaunches, so its odom origin is
+    # wherever the platform last powered on -- not "at boot" of this launch,
+    # which breaks the target_frame comment's assumption above. Reset it via
+    # robot_localization's standard set_pose service (confirmed live as
+    # /husky3/set_pose, type robot_localization/srv/SetPose, node-namespace-
+    # relative rather than ~/set_pose) so odom lines back up with wherever
+    # the robot actually is when this launch starts.
+    reset_platform_odom_arg = DeclareLaunchArgument(
+        'reset_platform_odom',
+        default_value='true',
+        description="Reset husky3's platform EKF pose to the origin at launch",
+    )
+    platform_set_pose_service_arg = DeclareLaunchArgument(
+        'platform_set_pose_service',
+        default_value='/husky3/set_pose',
+        description="husky3 platform EKF's set_pose service name",
+    )
+
+    # Stage 2's wheel-odometry source for ekf.yaml's odom0. Absolute and
+    # husky3-specific, so it lives here beside the other robot-specific names
+    # rather than being baked into ekf.yaml (which stays robot-agnostic and
+    # refers to it by the relative name odom/wheel).
+    #
+    # Only the TWIST of this message is consumed -- odom0_config fuses vx/vy and
+    # nothing else -- so the platform's odom origin, and whether it has ever
+    # been reset, is irrelevant to this filter.
+    wheel_odom_topic_arg = DeclareLaunchArgument(
+        'wheel_odom_topic',
+        default_value='/husky3/platform/odom',
+        description="Wheel odometry topic fused as ekf.yaml's odom0 (twist only)",
+    )
 
     realsense_launch_dir = os.path.join(
         get_package_share_directory('realsense2_camera'), 'launch'
@@ -93,12 +145,34 @@ def generate_launch_description():
         }.items(),
     )
 
-    # realsense publishes camera_link -> ... -> camera_imu_optical_frame itself
-    # (visible in /tf_static); this closes the chain from base_link.
-    base_link_to_camera = Node(
+    # Hardcoded rather than relayed from husky3's own tree: this is a fixed
+    # platform spec with identity rotation (see top_plate_* args above), so it
+    # doesn't need to track husky3's live robot_state_publisher. A relay would
+    # also create a second authority for this same edge wherever
+    # odom_viz.launch.py bridges bringup's tf onto husky3's tree -- that
+    # launch file excludes top_plate_link from its relay for this reason.
+    base_link_to_top_plate = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
-        name='base_link_to_camera',
+        name='base_link_to_top_plate',
+        arguments=[
+            '--x', LaunchConfiguration('top_plate_x'),
+            '--y', LaunchConfiguration('top_plate_y'),
+            '--z', LaunchConfiguration('top_plate_z'),
+            '--roll', LaunchConfiguration('top_plate_roll'),
+            '--pitch', LaunchConfiguration('top_plate_pitch'),
+            '--yaw', LaunchConfiguration('top_plate_yaw'),
+            '--frame-id', 'base_link',
+            '--child-frame-id', 'top_plate_link',
+        ],
+    )
+
+    # realsense publishes camera_link -> ... -> camera_imu_optical_frame itself
+    # (visible in /tf_static); this closes the chain from top_plate_link.
+    top_plate_to_camera = Node(
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='top_plate_to_camera',
         arguments=[
             '--x', LaunchConfiguration('camera_x'),
             '--y', LaunchConfiguration('camera_y'),
@@ -106,7 +180,7 @@ def generate_launch_description():
             '--roll', LaunchConfiguration('camera_roll'),
             '--pitch', LaunchConfiguration('camera_pitch'),
             '--yaw', LaunchConfiguration('camera_yaw'),
-            '--frame-id', 'base_link',
+            '--frame-id', 'top_plate_link',
             '--child-frame-id', 'camera_link',
         ],
     )
@@ -147,27 +221,52 @@ def generate_launch_description():
         get_package_share_directory('d435i_localization'), 'config', 'ekf.yaml'
     )
 
-    # ekf.yaml sets publish_tf: true, so this node broadcasts odom -> base_link
-    # -- and husky3's platform already runs its own EKF broadcasting that same
-    # edge. Nothing collides today only because they land on different topics:
-    # the platform's on /husky3/tf, this one on the global /tf (see the tf note
-    # by namespace_arg). Any consumer therefore sees one consistent tree,
-    # whichever topic it subscribes to. Merging the two -- relaying one onto
-    # the other, or adding ('/tf', 'tf') remappings here -- puts two
-    # disagreeing sources on one edge and the robot pose will jitter between
-    # them. A tool needing frames from both trees should bridge the static
-    # transforms only.
+    # ekf.yaml sets publish_tf: true, so this node broadcasts a dynamic tf edge
+    # off odom -- and husky3's platform runs its own EKF broadcasting odom ->
+    # base_link. Two things keep those apart:
+    #
+    #  1. Different topics: the platform's lands on /husky3/tf, this one on the
+    #     global /tf (see the tf note by namespace_arg).
+    #  2. Consumers pick a side. This filter is the POSE AUTHORITY for
+    #     visualization: odom_viz.launch.py points RViz at the global /tf and
+    #     imports only the platform's model links, explicitly dropping the
+    #     platform's competing odom -> base_link at the boundary.
+    #
+    # So the two never meet on one topic, and the one edge they both claim is
+    # filtered where the trees join rather than here. If you change which filter
+    # owns odom -> base_link, odom_viz.launch.py's platform_links_relay
+    # exclusion has to change with it -- they are two halves of one decision.
     ekf_node = Node(
         package='robot_localization',
         executable='ekf_node',
         name='ekf_filter_node',
         parameters=[ekf_config_path],
+        remappings=[
+            ('odom/wheel', LaunchConfiguration('wheel_odom_topic')),
+        ],
+    )
+
+    # Standalone one-shot call, not part of imu_chain: it targets husky3's own
+    # platform EKF via an absolute service name, unaffected by the
+    # PushRosNamespace below either way, and isn't conceptually part of the
+    # camera/IMU chain.
+    reset_platform_odom_node = Node(
+        package='d435i_localization',
+        executable='reset_platform_odom',
+        name='reset_platform_odom',
+        parameters=[{
+            'service_name': LaunchConfiguration('platform_set_pose_service'),
+            'frame_id': LaunchConfiguration('target_parent_frame'),
+        }],
+        condition=IfCondition(LaunchConfiguration('reset_platform_odom')),
+        output='screen',
     )
 
     imu_chain = GroupAction([
         PushRosNamespace(LaunchConfiguration('namespace')),
         realsense_launch,
-        base_link_to_camera,
+        base_link_to_top_plate,
+        top_plate_to_camera,
         odom_to_target,
         madgwick_node,
         ekf_node,
@@ -175,6 +274,12 @@ def generate_launch_description():
 
     return LaunchDescription([
         namespace_arg,
+        top_plate_x_arg,
+        top_plate_y_arg,
+        top_plate_z_arg,
+        top_plate_roll_arg,
+        top_plate_pitch_arg,
+        top_plate_yaw_arg,
         camera_x_arg,
         camera_y_arg,
         camera_z_arg,
@@ -188,5 +293,9 @@ def generate_launch_description():
         target_roll_arg,
         target_pitch_arg,
         target_yaw_arg,
+        reset_platform_odom_arg,
+        platform_set_pose_service_arg,
+        wheel_odom_topic_arg,
+        reset_platform_odom_node,
         imu_chain,
     ])

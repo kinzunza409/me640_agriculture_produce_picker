@@ -51,27 +51,39 @@ Visualization Manager:
         Expand Tree: false
         Link Tree Style: Links in Alphabetic Order
       Value: true
-    # The three requested axes. Longest/thickest is odom so the world origin
-    # stays readable when base_link drives away from it.
+    # Axis sizes are scaled to the A200 itself (~0.99 m long, 0.67 m wide): a
+    # 0.5 m triad reads as "about half the robot" instead of swamping the model
+    # the way the original 1.0 m / 0.05 m radius one did. Longest/thickest is
+    # odom so the world origin stays readable when base_link drives away.
     - Class: rviz_default_plugins/Axes
       Name: odom axis
       Enabled: true
-      Length: 1
-      Radius: 0.05
+      Length: 0.75
+      Radius: 0.025
       Reference Frame: odom
       Value: true
     - Class: rviz_default_plugins/Axes
       Name: base_link axis
       Enabled: true
-      Length: 0.6
-      Radius: 0.03
+      Length: 0.5
+      Radius: 0.02
       Reference Frame: base_link
       Value: true
+    # The D435i EKF's orientation estimate, relayed onto this tree by
+    # odom_viz.launch.py. Deliberately the SAME size as the base_link axis --
+    # the whole point is comparing the two triads directly.
+    #
+    # The former "base_link_imu axis" display is gone on purpose. That frame
+    # existed only while bringup's EKF was parked on its own child frame to
+    # avoid colliding with the platform EKF. It now publishes odom -> base_link
+    # directly, so the base_link axis above IS this package's estimate and a
+    # separate frame would be a duplicate. See ekf.yaml's note by
+    # base_link_frame_output if you want the side-by-side comparison back.
     - Class: rviz_default_plugins/Axes
       Name: target_frame axis
       Enabled: true
-      Length: 0.6
-      Radius: 0.03
+      Length: 0.4
+      Radius: 0.015
       Reference Frame: target_frame
       Value: true
     # Off by default: the three axes above are the point of this view, and the
