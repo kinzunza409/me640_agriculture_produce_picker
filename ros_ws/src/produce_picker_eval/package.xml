@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>produce_picker_eval</name>
+  <version>0.0.0</version>
+  <description>
+    Ground-truth pose measurement for evaluating the Husky/Kinova state estimator:
+    a stationary off-robot webcam observes a rigid multi-face ArUco cube on the
+    chassis and a planar ArUco grid array on the end-effector. Every pose is an
+    independent, memoryless solve (no EKF/filtering) so it can serve as an
+    uncorrelated reference for the estimator under test.
+  </description>
+  <maintainer email="kwinzunz@uwaterloo.ca">root</maintainer>
+  <license>Apache-2.0</license>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>vision_msgs</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>usb_cam</exec_depend>
+  <exec_depend>camera_info_manager</exec_depend>
+  <exec_depend>rqt_image_view</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>rosbag2_py</exec_depend>
+  <exec_depend>rosidl_runtime_py</exec_depend>
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <test_depend>launch_testing</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

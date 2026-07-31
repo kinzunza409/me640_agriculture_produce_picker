@@ -4,6 +4,7 @@ install/
 ros_ws/bags/
 *.db3
 *.mcap
+targets_output/
 
 __pycache__/
 *.pyc
