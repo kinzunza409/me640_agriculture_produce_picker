@@ -21,7 +21,9 @@ Uses the *Extended variant specifically (not plain `calibrateCamera`)
 because it is what returns per-view reprojection errors and parameter
 standard deviations -- the diagnostics this module exists to produce are
 the deliverable, not just the K/dist numbers. Per §5 WP1: overall RMS
-< 0.3 px is healthy, > 1.0 px means stop and diagnose rather than proceed.
+< 0.3 px is healthy, > 2.0 px means stop and diagnose rather than proceed
+(raised from the original 1.0 px on 2026-07-31 -- see
+docs/calibration_handoff.md for why).
 """
 
 import argparse
@@ -44,9 +46,12 @@ from produce_picker_eval.contracts import (  # noqa: E402
 # p1,p2,k3). Extra rational/thin-prism slots are ignored if dist has fewer.
 _INTRINSIC_PARAM_NAMES = ['fx', 'fy', 'cx', 'cy', 'k1', 'k2', 'p1', 'p2', 'k3']
 
-# RMS thresholds from §5 WP1 diagnostics guidance.
+# RMS thresholds from §5 WP1 diagnostics guidance. RMS_STOP_PX raised from
+# 1.0 to 2.0 on 2026-07-31 (user decision, after the corner-order fix still
+# left real capture sessions in the 1.5-7px range -- see
+# docs/calibration_handoff.md for the full before/after numbers).
 RMS_GOOD_PX = 0.3
-RMS_STOP_PX = 1.0
+RMS_STOP_PX = 2.0
 
 
 class CalibSolveError(RuntimeError):
@@ -64,12 +69,25 @@ def board_object_points(board_cfg):
     docs/calibration_board_close.jpeg (ids 0-5 fill the first column
     top-to-bottom, ids 6-11 the second column, etc; NOT row-major, that was
     an earlier, wrong assumption). Object points are centred on the whole
-    array's geometric centre, z=0, corners ordered (0=TL, 1=TR, 2=BR, 3=BL)
-    -- same corner-winding convention as aruco_detector.ee_grid_object_points,
-    but a different id-ordering axis, since that board's own id layout is a
-    separate, still-unverified placeholder (see docs/eval_handoff.md). Kept
-    as an independent copy here (not imported) so calib_solve/calib_capture
-    don't pull in the rclpy-carrying aruco_detector module.
+    array's geometric centre, z=0, corners ordered (0=BL, 1=TL, 2=TR, 3=BR).
+
+    That corner order is NOT the (0=TL,1=TR,2=BR,3=BL) winding documented
+    for aruco_detector.ee_grid_object_points -- confirmed wrong for this
+    board by direct inspection of cv2.aruco.detectMarkers' real output
+    (2026-07-31 calib fix session): across all 60 frames / 643 markers of
+    ros_ws/calib_captures/20260731T172511/, corners[0]->corners[1] moves up
+    (dy<0, 100% of markers) and corners[1]->corners[2] moves right (dx>0,
+    100% of markers) -- i.e. detectMarkers starts at the bottom-left corner
+    for this board, not the top-left. This was previously assumed to match
+    ee_grid_object_points's TL-start convention and was the actual root
+    cause of the garbage 2026-07-31 intrinsic calibration (see
+    docs/calibration_handoff.md). The two boards use different marker
+    dictionaries/detector settings (this board is DICT_APRILTAG_36h11 with
+    markerBorderBits=2; the EE grid is a different dictionary at default
+    border bits) and were never confirmed to share a corner convention --
+    they don't. Kept as an independent copy here (not imported) so
+    calib_solve/calib_capture don't pull in the rclpy-carrying
+    aruco_detector module.
     """
     markers_x = board_cfg['markers_x']
     markers_y = board_cfg['markers_y']
@@ -88,10 +106,10 @@ def board_object_points(board_cfg):
             cx = -width / 2.0 + half + col * pitch
             marker_id = first_id + col * markers_y + row
             points[marker_id] = np.array([
-                [cx - half, cy + half, 0.0],
-                [cx + half, cy + half, 0.0],
-                [cx + half, cy - half, 0.0],
-                [cx - half, cy - half, 0.0],
+                [cx - half, cy - half, 0.0],  # 0 = BL
+                [cx - half, cy + half, 0.0],  # 1 = TL
+                [cx + half, cy + half, 0.0],  # 2 = TR
+                [cx + half, cy - half, 0.0],  # 3 = BR
             ])
     return points
 
@@ -312,6 +330,14 @@ def main(argv=None):
         '--force', action='store_true',
         help='overwrite --out-yaml if it already exists (default: refuse -- this package '
              'calibrates once and reuses the result, see README §4)')
+    parser.add_argument(
+        '--allow-bad-rms', action='store_true',
+        help='write output files even if RMS exceeds RMS_STOP_PX (default: refuse -- this '
+             'gate exists because a prior session silently accepted a garbage calibration, '
+             'see docs/calibration_handoff.md). Independent of --force: --force governs '
+             'overwriting an existing output file, this governs writing a bad one in the '
+             'first place -- pass both together if you have a specific reason to force a '
+             'known-bad calibration through.')
     args = parser.parse_args(argv)
 
     if args.out_yaml.exists() and not args.force:
@@ -349,11 +375,31 @@ def main(argv=None):
     for name, sigma in zip(_INTRINSIC_PARAM_NAMES, std_intrinsics):
         print(f'  {name}: {sigma:.6g}')
 
+    # k3 is fixed at 0 (not free) unless --allow-k3 -- its sigma is expected
+    # to be exactly 0 in that case and is not itself suspicious.
+    free_names = _INTRINSIC_PARAM_NAMES if args.allow_k3 else _INTRINSIC_PARAM_NAMES[:-1]
+    zero_sigma = [
+        name for name, sigma in zip(_INTRINSIC_PARAM_NAMES, std_intrinsics)
+        if name in free_names and sigma == 0.0]
+    if zero_sigma:
+        print(
+            f'WARNING: parameter(s) {zero_sigma} report exactly 0.0 std deviation despite '
+            'being free in the solve -- a well-constrained fit should not report exactly-zero '
+            'sigma on a free parameter; this can indicate a degenerate/rank-deficient solve '
+            'even when RMS looks fine.')
+
     positions, residuals = residual_field(frames, board_cfg, K, dist, rvecs, tvecs)
     plot_paths = plot_diagnostics(
         args.out_plots, per_view_errors, positions, residuals, image_size, std_intrinsics)
     for name, path in plot_paths.items():
         print(f'Wrote {name} -> {path}')
+
+    if rms > RMS_STOP_PX and not args.allow_bad_rms:
+        raise SystemExit(
+            f'STOP: RMS {rms:.4f} px exceeds RMS_STOP_PX={RMS_STOP_PX} px -- refusing to '
+            f'write {args.out_yaml} / {args.out_npz} (diagnostic plots were still written to '
+            f'{args.out_plots}, use them to diagnose). Pass --allow-bad-rms to force writing '
+            'through anyway.')
 
     args.out_yaml.parent.mkdir(parents=True, exist_ok=True)
     save_camera_info(

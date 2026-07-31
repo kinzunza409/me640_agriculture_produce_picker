@@ -3,6 +3,8 @@
 import numpy as np
 from produce_picker_eval.bag_health_check import (
     check_coverage,
+    compute_displacement_m,
+    compute_rotation_change_deg,
     detect_pose_jumps,
     evaluate_pose_topic,
     quat_angle_diff_rad,
@@ -132,6 +134,31 @@ def test_evaluate_pose_topic_flags_jump():
     assert not report.ok
     assert len(report.jumps) > 0
     assert not _checks_by_name(report)['max_implied_linear_speed_mps']['ok']
+
+
+def test_compute_displacement_m_from_straight_line():
+    _, pos, _ = _straight_line_trajectory(n=10, hz=1.0, speed_mps=1.0)
+    disp = compute_displacement_m(pos)
+    assert disp[0] == pytest.approx(0.0)
+    np.testing.assert_allclose(disp, pos[:, 0])  # motion is purely along x, from the origin
+
+
+def test_compute_displacement_m_empty():
+    assert compute_displacement_m(np.zeros((0, 3))).shape == (0,)
+
+
+def test_compute_rotation_change_deg_quarter_turns():
+    quat = np.array([
+        [0.0, 0.0, 0.0, 1.0],                                # identity
+        [0.0, 0.0, np.sin(np.pi / 4), np.cos(np.pi / 4)],    # 90 deg about z
+        [0.0, 0.0, 1.0, 0.0],                                # 180 deg about z
+    ])
+    rot = compute_rotation_change_deg(quat)
+    np.testing.assert_allclose(rot, [0.0, 90.0, 180.0], atol=1e-4)
+
+
+def test_compute_rotation_change_deg_empty():
+    assert compute_rotation_change_deg(np.zeros((0, 4))).shape == (0,)
 
 
 def test_evaluate_pose_topic_empty_is_not_present():

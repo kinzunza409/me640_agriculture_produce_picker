@@ -236,6 +236,89 @@ def evaluate_pose_topic(
         checks=checks, jumps=jumps, ok=all(c['ok'] for c in checks))
 
 
+def compute_displacement_m(pos):
+    """Euclidean distance of every sample from the first sample (initial position)."""
+    pos = np.asarray(pos, dtype=float)
+    if len(pos) == 0:
+        return np.zeros(0)
+    return np.linalg.norm(pos - pos[0], axis=1)
+
+
+def compute_rotation_change_deg(quat):
+    """Angular distance (deg) of every sample's orientation from the first sample's."""
+    quat = np.asarray(quat, dtype=float)
+    if len(quat) == 0:
+        return np.zeros(0)
+    return np.degrees(quat_angle_diff_rad(quat[0], quat))
+
+
+def plot_pose_deltas(chassis, odom):
+    """
+    Build a two-subplot figure: displacement and rotation change from the initial pose, vs time.
+
+    `chassis` and `odom` are each `(t, pos, quat)` tuples -- or `None` if
+    that topic wasn't present in the bag -- for `/eval/chassis_pose` (the
+    aruco-based ground truth) and `/odometry/filtered` (the localization
+    estimate under test), respectively. Both series, when present, are
+    plotted on each subplot so the two sources can be compared directly;
+    time is zeroed to the earliest first sample across whichever of the
+    two is present.
+    """
+    import matplotlib.pyplot as plt
+
+    named = [
+        ('aruco (chassis_pose)', chassis, 'tab:blue'),
+        ('localization (odometry/filtered)', odom, 'tab:orange'),
+    ]
+    available = [
+        (label, data, color) for label, data, color in named
+        if data is not None and len(data[0])]
+    if not available:
+        raise ValueError('no pose data available to plot')
+
+    t0 = min(data[0][0] for _, data, _ in available)
+
+    fig, (ax_pos, ax_rot) = plt.subplots(2, 1, figsize=(8, 7), sharex=True)
+    for label, (t, pos, quat), color in available:
+        t = np.asarray(t, dtype=float)
+        ax_pos.plot(t - t0, compute_displacement_m(pos), label=label, color=color)
+        ax_rot.plot(t - t0, compute_rotation_change_deg(quat), label=label, color=color)
+
+    ax_pos.set_ylabel('displacement from start (m)')
+    ax_pos.set_title('Chassis displacement from initial position')
+    ax_pos.legend()
+
+    ax_rot.set_xlabel('time (s)')
+    ax_rot.set_ylabel('rotation from start (deg)')
+    ax_rot.set_title('Chassis rotation from initial orientation')
+    ax_rot.legend()
+
+    fig.tight_layout()
+    return fig
+
+
+def _ensure_interactive_backend():
+    """
+    Switch off of matplotlib's non-interactive 'Agg' backend so a figure can be shown on screen.
+
+    `pose_eval` (imported lazily in `main()` below, for `read_bag_trajectory`)
+    forces the headless 'Agg' backend at import time so its own CLI can save
+    PNGs without a display. This plot is meant to be shown on screen instead,
+    so undo that -- trying a few common interactive backends in order and
+    leaving the current one in place if none of them are importable (e.g. no
+    display available at all).
+    """
+    import matplotlib
+    if matplotlib.get_backend().lower() != 'agg':
+        return
+    for backend in ('QtAgg', 'TkAgg', 'GTK3Agg'):
+        try:
+            matplotlib.use(backend, force=True)
+            return
+        except ImportError:
+            continue
+
+
 def _session_span(pose_arrays):
     """Compute min(first sample) / max(last sample) across all required topics that have data."""
     starts = [t[0] for t, _, _ in pose_arrays.values() if len(t)]
@@ -346,6 +429,11 @@ def main(argv=None):
     parser.add_argument(
         '--quat-norm-tol', type=float, default=1e-2,
         help='max allowed |norm(quaternion) - 1| (default: 0.01)')
+    parser.add_argument(
+        '--no-plot', action='store_true',
+        help=(
+            'skip the displacement/rotation-vs-time plot (it blocks on-screen until '
+            'closed, so pass this for scripted/automated runs)'))
     args = parser.parse_args(argv)
 
     from produce_picker_eval.pose_eval import read_bag_trajectory
@@ -386,6 +474,17 @@ def main(argv=None):
 
     usable = all(r.ok for r in reports)
     _print_report(args.bag, reports, info_counts, session_start, session_end, usable)
+
+    if not args.no_plot:
+        chassis_data = pose_arrays.get(args.chassis_topic)
+        odom_data = pose_arrays.get(args.odom_topic)
+        if chassis_data is not None or odom_data is not None:
+            _ensure_interactive_backend()
+            import matplotlib.pyplot as plt
+            plot_pose_deltas(chassis_data, odom_data)
+            print('\nDisplaying displacement/rotation-vs-time plot -- close the window to exit.')
+            plt.show()
+
     return 0 if usable else 1
 
 

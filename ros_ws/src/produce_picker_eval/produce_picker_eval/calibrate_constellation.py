@@ -72,6 +72,22 @@ _CUBE_FACE_BASIS = {
     'top':   (np.array([0., 1., 0.]), np.array([1., 0., 0.]), np.array([0., 0., -1.])),
 }
 
+# RMS thresholds for the §3.3 quality gate, analogous to calib_solve.py's
+# RMS_GOOD_PX/RMS_STOP_PX. This is marker-corner reprojection error in the
+# same units/camera as WP1, so WP1's 0.3/1.0 px are a reasonable anchor --
+# but this solve carries more free parameters per observation (a per-face
+# SE(3) correction and a per-frame camera pose, jointly) and a hot-glued,
+# non-machined cube (§2) whose real geometry is less constrained than a
+# rigid printed board, so some slack over WP1's numbers is justified.
+# test_calibrate_constellation.py's noise-free BA-recovery test (a genuinely
+# good solve) reports rms < 0.05 px, well inside GOOD; these thresholds are
+# picked to comfortably admit that kind of solve while still catching the
+# kind of gross failure this gate exists for (e.g. the 24-million-pixel RMS
+# produced by feeding this module a garbage camera_info.npz, see
+# docs/calibration_handoff.md).
+CONSTELLATION_RMS_GOOD_PX = 0.5
+CONSTELLATION_RMS_STOP_PX = 2.0
+
 
 # ---------------------------------------------------------------------------
 # Detection cache (de)serialization -- see module docstring for the schema.
@@ -329,6 +345,13 @@ def main(argv=None):
     parser.add_argument(
         '--f-scale', type=float, default=1.0,
         help='robust-loss inlier scale, in pixels')
+    parser.add_argument(
+        '--allow-bad-constellation', action='store_true',
+        help='write constellation.yaml even if a configured face was never observed, or RMS '
+             f'exceeds CONSTELLATION_RMS_STOP_PX ({CONSTELLATION_RMS_STOP_PX} px). Default: '
+             'refuse -- see docs/calibration_handoff.md for the failure mode this gate exists '
+             'to catch (a never-observed face silently written at untouched nominal geometry '
+             'with no signal it is fake, or a solve fed a nonsense camera model).')
     args = parser.parse_args(argv)
 
     targets_path = args.targets or default_config_path('targets.yaml')
@@ -362,6 +385,14 @@ def main(argv=None):
               'geometry, not a real solved value. Re-capture with these faces in frame before '
               'trusting the result.')
 
+    # Never-co-observed pairs stay a strong warning, not a hard block (§3.3):
+    # unlike a never-observed face (which is unconstrained and silently
+    # written at fake nominal geometry), a co-observed-zero pair can still be
+    # indirectly constrained through a third face's frames (e.g. left-front
+    # and front-top views chain left<->top through front), so it is not
+    # necessarily unconstrained garbage -- only a face with literally zero
+    # detections anywhere is. Refusing to write here as well would make some
+    # legitimate 3-of-5-face capture geometries impossible to ever pass.
     face_names = sorted(face_ids)
     for i, name_a in enumerate(face_names):
         for name_b in face_names[i + 1:]:
@@ -380,9 +411,26 @@ def main(argv=None):
     print(f'RMS reprojection error: {rms:.3f} px')
     for name, err in sorted(per_face_rms.items()):
         print(f'  face {name}: {err:.3f} px RMS')
+    if rms > CONSTELLATION_RMS_STOP_PX:
+        print(f'STOP: RMS {rms:.3f} px exceeds {CONSTELLATION_RMS_STOP_PX} px -- diagnose '
+              'before proceeding.')
+    elif rms > CONSTELLATION_RMS_GOOD_PX:
+        print(f'WARNING: RMS {rms:.3f} px exceeds the {CONSTELLATION_RMS_GOOD_PX} px target.')
     if never_observed:
         print(f'Reminder: {never_observed} above is/are still nominal, not solved -- see the '
               'WARNING above.')
+
+    if never_observed and not args.allow_bad_constellation:
+        raise SystemExit(
+            f'STOP: face(s) {never_observed} have zero detections -- refusing to write '
+            f'{out_path} with fake nominal geometry silently standing in for a real solve. '
+            'Re-run constellation_capture.py to fill the gap, or pass '
+            '--allow-bad-constellation to force it through anyway.')
+    if rms > CONSTELLATION_RMS_STOP_PX and not args.allow_bad_constellation:
+        raise SystemExit(
+            f'STOP: RMS {rms:.3f} px exceeds CONSTELLATION_RMS_STOP_PX='
+            f'{CONSTELLATION_RMS_STOP_PX} px -- refusing to write {out_path}. Pass '
+            '--allow-bad-constellation to force writing through anyway.')
 
     save_constellation(out_path, markers, rms, faces=faces)
     print(f'Wrote {out_path}')

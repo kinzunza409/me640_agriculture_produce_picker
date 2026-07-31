@@ -130,12 +130,11 @@ def generate_launch_description():
             'record_bag', default_value='true',
             description='If true, start `ros2 bag record` capturing the topics in BAG_TOPICS.'),
         DeclareLaunchArgument(
-            'bag_output_dir', default_value='/tmp/produce_picker_eval_bags',
+            'bag_output_dir', default_value='/project/ros_ws/bags',
             description=(
-                'Parent directory for recorded bags. Default is container-local '
-                '/tmp, which does NOT survive a devcontainer recreate (per this '
-                "project's CLAUDE.md) -- point this somewhere durable (e.g. a "
-                'bind-mounted workspace path) for a real eval run.')),
+                'Parent directory for recorded bags. Defaults to a bind-mounted '
+                'workspace path (ros_ws/bags, gitignored) so bags survive a '
+                'devcontainer recreate -- override if you want them elsewhere.')),
         DeclareLaunchArgument(
             'bag_name', default_value='',
             description=(

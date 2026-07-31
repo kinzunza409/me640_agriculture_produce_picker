@@ -23,8 +23,10 @@ solver is never told about, using only multi-view reprojection agreement.
 import pathlib
 
 import numpy as np
-from produce_picker_eval.calibrate_constellation import solve_constellation
-from produce_picker_eval.contracts import load_targets
+from produce_picker_eval.calibrate_constellation import (
+    CONSTELLATION_RMS_STOP_PX, main as calibrate_constellation_main,
+    save_detections, solve_constellation)
+from produce_picker_eval.contracts import load_targets, save_camera_info
 import pytest
 from scipy.spatial.transform import Rotation
 from testing.synth import look_at_pose, nominal_cube_target, render
@@ -166,3 +168,103 @@ def test_ba_recovers_perturbed_face_geometry(cfg, true_nominal_target, perturbed
 
     assert 'front' in faces
     assert per_face_rms  # non-empty, one entry per observed face
+
+
+class TestConstellationQualityGate:
+    """
+    §3.3: calibrate_constellation.py main() must refuse to write bad output.
+
+    Covers both hard-block conditions (never-observed face, RMS over
+    CONSTELLATION_RMS_STOP_PX) and confirms a good solve is not
+    false-positive blocked. Bad-RMS scenario reuses the same perturbed-cube
+    render as test_ba_recovers_perturbed_face_geometry with corner noise
+    added (sigma=4px -> rms~4.6px, confirmed offline, comfortably over the
+    2.0px stop line and not marginal).
+    """
+
+    BAD_CORNER_NOISE_SIGMA_PX = 4.0
+
+    def _write_inputs(self, tmp_path, frames):
+        detections_path = tmp_path / 'detections.json'
+        save_detections(detections_path, frames)
+        camera_info_npz = tmp_path / 'camera_info.npz'
+        save_camera_info(tmp_path / 'camera_info.yaml', camera_info_npz, K, DIST, IMAGE_SIZE)
+        return detections_path, camera_info_npz
+
+    def _argv(self, tmp_path, detections_path, camera_info_npz, extra=()):
+        return [
+            '--targets', str(CONFIG_PATH),
+            '--detections', str(detections_path),
+            '--camera-info', str(camera_info_npz),
+            '--out', str(tmp_path / 'constellation.yaml'),
+            *extra,
+        ]
+
+    def test_never_observed_face_blocks_output(self, tmp_path, perturbed_target):
+        frames = _render_frames(perturbed_target)
+        # Drop every detection of the 'top' face (marker id 4) to simulate a
+        # face that was never in frame for the whole session.
+        frames = [{mid: c for mid, c in f.items() if mid != 4} for f in frames]
+        detections_path, camera_info_npz = self._write_inputs(tmp_path, frames)
+        argv = self._argv(tmp_path, detections_path, camera_info_npz)
+
+        with pytest.raises(SystemExit):
+            calibrate_constellation_main(argv)
+
+        assert not (tmp_path / 'constellation.yaml').exists()
+
+    def test_never_observed_face_override_writes_output(self, tmp_path, perturbed_target):
+        frames = _render_frames(perturbed_target)
+        frames = [{mid: c for mid, c in f.items() if mid != 4} for f in frames]
+        detections_path, camera_info_npz = self._write_inputs(tmp_path, frames)
+        argv = self._argv(
+            tmp_path, detections_path, camera_info_npz, extra=['--allow-bad-constellation'])
+
+        calibrate_constellation_main(argv)  # must not raise
+
+        assert (tmp_path / 'constellation.yaml').exists()
+
+    def test_bad_rms_blocks_output(self, tmp_path, perturbed_target):
+        rng = np.random.default_rng(7)
+        frames = _render_frames(perturbed_target)
+        frames = [
+            {mid: c + rng.normal(0, self.BAD_CORNER_NOISE_SIGMA_PX, c.shape)
+             for mid, c in f.items()}
+            for f in frames
+        ]
+        detections_path, camera_info_npz = self._write_inputs(tmp_path, frames)
+        argv = self._argv(tmp_path, detections_path, camera_info_npz)
+
+        with pytest.raises(SystemExit):
+            calibrate_constellation_main(argv)
+
+        assert not (tmp_path / 'constellation.yaml').exists()
+
+    def test_allow_bad_rms_override_writes_output(self, tmp_path, perturbed_target):
+        rng = np.random.default_rng(7)
+        frames = _render_frames(perturbed_target)
+        frames = [
+            {mid: c + rng.normal(0, self.BAD_CORNER_NOISE_SIGMA_PX, c.shape)
+             for mid, c in f.items()}
+            for f in frames
+        ]
+        detections_path, camera_info_npz = self._write_inputs(tmp_path, frames)
+        argv = self._argv(
+            tmp_path, detections_path, camera_info_npz, extra=['--allow-bad-constellation'])
+
+        calibrate_constellation_main(argv)  # must not raise
+
+        assert (tmp_path / 'constellation.yaml').exists()
+
+    def test_good_solve_writes_output_no_false_positive_block(self, tmp_path, perturbed_target):
+        frames = _render_frames(perturbed_target)
+        detections_path, camera_info_npz = self._write_inputs(tmp_path, frames)
+        argv = self._argv(tmp_path, detections_path, camera_info_npz)
+
+        calibrate_constellation_main(argv)  # must not raise -- good solve, no false block
+
+        assert (tmp_path / 'constellation.yaml').exists()
+
+    def test_constellation_rms_stop_px_is_documented_value(self):
+        """Sanity check the gate targets the value justified in the module docstring."""
+        assert CONSTELLATION_RMS_STOP_PX == 2.0

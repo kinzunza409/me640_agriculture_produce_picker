@@ -249,10 +249,13 @@ window).
 ros2 run produce_picker_eval calib_solve \
     --captures calib_captures --out-yaml config/camera_info.yaml \
     --out-npz config/camera_info.npz --out-plots calib_diagnostics
-# Expect overall RMS < 0.3 px; > 1.0 px means stop and diagnose -- see
-# calib_diagnostics/ below, not just the RMS number (task doc §5 WP1).
-# Refuses to run if config/camera_info.yaml already exists -- pass --force
-# to intentionally recalibrate (see "Calibrate once" above).
+# Expect overall RMS < 0.3 px; > 2.0 px means stop and diagnose -- see
+# calib_diagnostics/ below, not just the RMS number (task doc §5 WP1;
+# stop threshold raised from 1.0 to 2.0 px on 2026-07-31, see
+# docs/calibration_handoff.md). Refuses to write output above that
+# threshold at all (pass --allow-bad-rms to force it through) and refuses
+# to run if config/camera_info.yaml already exists -- pass --force to
+# intentionally recalibrate (see "Calibrate once" above).
 ```
 
 `calib_diagnostics/` (the deliverable, per §5 WP1 — not just the RMS

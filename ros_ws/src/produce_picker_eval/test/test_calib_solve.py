@@ -13,7 +13,8 @@ import pathlib
 
 import cv2
 import numpy as np
-from produce_picker_eval.calib_solve import board_object_points, residual_field, solve
+from produce_picker_eval.calib_solve import (
+    board_object_points, main as calib_solve_main, residual_field, RMS_STOP_PX, solve)
 from produce_picker_eval.contracts import load_targets
 import pytest
 from testing.synth import look_at_pose
@@ -161,3 +162,79 @@ def test_calib_solve_raises_on_too_few_views(board_cfg, obj_by_id):
     from produce_picker_eval.calib_solve import CalibSolveError
     with pytest.raises(CalibSolveError):
         solve(frames[:2], board_cfg, IMAGE_SIZE)
+
+
+def _write_synthetic_captures(capture_dir, frames, image_size):
+    """Write frames (as returned by _synthetic_frames) as calib_capture.py-shaped .npz files."""
+    capture_dir.mkdir(parents=True, exist_ok=True)
+    for i, (corners, ids) in enumerate(frames):
+        np.savez(
+            capture_dir / f'capture_{i:04d}.npz',
+            marker_corners=corners, marker_ids=ids,
+            image_size=np.array(image_size, dtype=int))
+
+
+class TestIntrinsicsQualityGate:
+    """
+    §3.2: calib_solve.py main() must refuse to write outputs on bad RMS.
+
+    Bad scenario reuses the same synthetic view grid as
+    test_calib_solve_recovers_k but with corner noise large enough to push
+    RMS well past RMS_STOP_PX (confirmed offline: sigma=5px -> ~7px RMS,
+    comfortably over the 2.0px stop line -- raised from 1.0 on 2026-07-31,
+    see docs/calibration_handoff.md -- and not marginal).
+    """
+
+    BAD_CORNER_NOISE_SIGMA_PX = 5.0
+
+    def _make_captures(self, tmp_path, obj_by_id, corner_noise_sigma_px, seed=42):
+        rng = np.random.default_rng(seed)
+        frames = _synthetic_frames(
+            obj_by_id, K_TRUE, DIST_TRUE, IMAGE_SIZE, rng,
+            corner_noise_sigma_px=corner_noise_sigma_px)
+        capture_dir = tmp_path / 'captures'
+        _write_synthetic_captures(capture_dir, frames, IMAGE_SIZE)
+        return capture_dir
+
+    def _argv(self, tmp_path, capture_dir, extra=()):
+        return [
+            '--captures', str(capture_dir),
+            '--targets', str(CONFIG_PATH),
+            '--out-yaml', str(tmp_path / 'camera_info.yaml'),
+            '--out-npz', str(tmp_path / 'camera_info.npz'),
+            '--out-plots', str(tmp_path / 'plots'),
+            *extra,
+        ]
+
+    def test_bad_rms_blocks_output(self, tmp_path, obj_by_id):
+        capture_dir = self._make_captures(tmp_path, obj_by_id, self.BAD_CORNER_NOISE_SIGMA_PX)
+        argv = self._argv(tmp_path, capture_dir)
+
+        with pytest.raises(SystemExit):
+            calib_solve_main(argv)
+
+        assert not (tmp_path / 'camera_info.yaml').exists()
+        assert not (tmp_path / 'camera_info.npz').exists()
+
+    def test_allow_bad_rms_override_writes_output(self, tmp_path, obj_by_id):
+        capture_dir = self._make_captures(tmp_path, obj_by_id, self.BAD_CORNER_NOISE_SIGMA_PX)
+        argv = self._argv(tmp_path, capture_dir, extra=['--allow-bad-rms'])
+
+        calib_solve_main(argv)  # must not raise
+
+        assert (tmp_path / 'camera_info.yaml').exists()
+        assert (tmp_path / 'camera_info.npz').exists()
+
+    def test_good_rms_writes_output_no_false_positive_block(self, tmp_path, obj_by_id):
+        capture_dir = self._make_captures(
+            tmp_path, obj_by_id, corner_noise_sigma_px=CORNER_NOISE_SIGMA_PX)
+        argv = self._argv(tmp_path, capture_dir)
+
+        calib_solve_main(argv)  # must not raise -- good calibration, gate must not false-block
+
+        assert (tmp_path / 'camera_info.yaml').exists()
+        assert (tmp_path / 'camera_info.npz').exists()
+
+    def test_rms_stop_px_matches_documented_threshold(self):
+        """Sanity check the gate targets the current documented §5 WP1 threshold."""
+        assert RMS_STOP_PX == 2.0

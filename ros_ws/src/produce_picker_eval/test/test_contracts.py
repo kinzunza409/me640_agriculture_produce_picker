@@ -8,6 +8,7 @@ from produce_picker_eval.contracts import (
     load_camera_info,
     load_camera_info_npz,
     load_constellation,
+    load_focus_absolute,
     load_targets,
     save_camera_info,
     save_constellation,
@@ -107,6 +108,45 @@ def test_constellation_round_trip(tmp_path):
     assert set(reloaded['markers']) == set(data['markers'])
     for mid in data['markers']:
         assert np.allclose(reloaded['markers'][mid], data['markers'][mid])
+
+
+def test_focus_absolute_round_trip(tmp_path):
+    """
+    §3.4: focus_absolute must round-trip through save_camera_info/load_focus_absolute.
+
+    Guards the calib_capture.py -> calib_solve.py -> contracts chain that
+    lets launch files auto-relock focus to match a calibration -- easy to
+    silently break while restructuring calib_solve.py's main() for the §3.2
+    RMS gate (e.g. short-circuiting past the save_camera_info call).
+    """
+    K = np.array([[1370.0, 0.0, 960.0], [0.0, 1370.0, 540.0], [0.0, 0.0, 1.0]])
+    dist = np.array([-0.1, 0.05, 0.0001, -0.0002, 0.01])
+    image_size = (1920, 1080)
+
+    yaml_path = tmp_path / 'camera_info.yaml'
+    npz_path = tmp_path / 'camera_info.npz'
+    save_camera_info(yaml_path, npz_path, K, dist, image_size, focus_absolute=42)
+
+    assert load_focus_absolute(npz_path) == 42
+
+    with open(yaml_path) as f:
+        yaml_text = f.read()
+    assert 'focus_absolute' not in yaml_text, (
+        'focus_absolute must stay out of camera_info.yaml -- camera_info_manager requires a '
+        'strict sensor_msgs/CameraInfo-shaped YAML')
+
+
+def test_focus_absolute_none_round_trips_to_none(tmp_path):
+    """The "operator forgot --focus-absolute" case must round-trip to None, not crash."""
+    K = np.array([[1370.0, 0.0, 960.0], [0.0, 1370.0, 540.0], [0.0, 0.0, 1.0]])
+    dist = np.array([-0.1, 0.05, 0.0001, -0.0002, 0.01])
+    image_size = (1920, 1080)
+
+    yaml_path = tmp_path / 'camera_info.yaml'
+    npz_path = tmp_path / 'camera_info.npz'
+    save_camera_info(yaml_path, npz_path, K, dist, image_size, focus_absolute=None)
+
+    assert load_focus_absolute(npz_path) is None
 
 
 def test_constellation_rejects_bad_corner_shape(tmp_path):

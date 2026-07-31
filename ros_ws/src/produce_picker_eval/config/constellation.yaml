@@ -1,0 +1,95 @@
+frame_id: cube_frame
+solved_at: '2026-07-31T23:33:43.672027+00:00'
+rms_reprojection_px: 0.0
+markers:
+  0:
+  - - -0.055
+    - 0.055
+    - 0.075
+  - - 0.055
+    - 0.055
+    - 0.075
+  - - 0.055
+    - -0.055
+    - 0.075
+  - - -0.055
+    - -0.055
+    - 0.075
+  1:
+  - - -0.075
+    - 0.055
+    - -0.055
+  - - -0.075
+    - 0.055
+    - 0.055
+  - - -0.075
+    - -0.055
+    - 0.055
+  - - -0.075
+    - -0.055
+    - -0.055
+  4:
+  - - -0.055
+    - 0.075
+    - -0.055
+  - - 0.055
+    - 0.075
+    - -0.055
+  - - 0.055
+    - 0.075
+    - 0.055
+  - - -0.055
+    - 0.075
+    - 0.055
+faces:
+  front:
+    marker_id: 0
+    T_cube_face:
+    - 0.0
+    - 0.0
+    - 0.075
+    - -0.0
+    - -0.0
+    - 0.0
+    - 1.0
+    NOTE: NOMINAL/IDEALIZED geometry (perfect 90deg, centered on cube) -- NOT bundle-adjusted
+      from real detections. User decision 2026-07-31 after the real bundle-adjustment
+      solve proved unreliable to converge (degenerate solvePnP seeds on a subset of
+      real frames, unrelated to frame count). A reliability diagnostic against real
+      data was attempted and also proved unreliable for the same seeding reason, so
+      none is reported here -- rms_reprojection_px is a placeholder (0.0), not a measured
+      value. See docs/calibration_handoff.md.
+  left:
+    marker_id: 1
+    T_cube_face:
+    - -0.075
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.7071067811865475
+    - 0.0
+    - -0.7071067811865475
+    NOTE: NOMINAL/IDEALIZED geometry (perfect 90deg, centered on cube) -- NOT bundle-adjusted
+      from real detections. User decision 2026-07-31 after the real bundle-adjustment
+      solve proved unreliable to converge (degenerate solvePnP seeds on a subset of
+      real frames, unrelated to frame count). A reliability diagnostic against real
+      data was attempted and also proved unreliable for the same seeding reason, so
+      none is reported here -- rms_reprojection_px is a placeholder (0.0), not a measured
+      value. See docs/calibration_handoff.md.
+  top:
+    marker_id: 4
+    T_cube_face:
+    - 0.0
+    - 0.075
+    - 0.0
+    - 0.7071067811865475
+    - 0.0
+    - 0.0
+    - -0.7071067811865475
+    NOTE: NOMINAL/IDEALIZED geometry (perfect 90deg, centered on cube) -- NOT bundle-adjusted
+      from real detections. User decision 2026-07-31 after the real bundle-adjustment
+      solve proved unreliable to converge (degenerate solvePnP seeds on a subset of
+      real frames, unrelated to frame count). A reliability diagnostic against real
+      data was attempted and also proved unreliable for the same seeding reason, so
+      none is reported here -- rms_reprojection_px is a placeholder (0.0), not a measured
+      value. See docs/calibration_handoff.md.

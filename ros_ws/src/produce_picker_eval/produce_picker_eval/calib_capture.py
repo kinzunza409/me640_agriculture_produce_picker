@@ -487,6 +487,12 @@ def run_capture_session(
             cv2.putText(
                 vis, f'{status} | coverage={coverage.coverage_fraction():.0%}',
                 (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
+            # Always-visible, unlike `status` above -- that only shows
+            # "ACCEPTED (N/max)" for the single frame it happens on, then
+            # reverts to "searching"/"blurred"/etc. and the count vanishes.
+            cv2.putText(
+                vis, f'accepted: {len(accepted_paths)}/{max_frames}',
+                (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
             try:
                 cv2.imshow('calib_capture', vis)
                 if cv2.waitKey(1) & 0xFF == ord('q'):
